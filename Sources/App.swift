@@ -43,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
 
-        // Timer ran out → bring the panel up for the check-in
-        store.onCheckIn = { [weak self] in self?.showPanel() }
+        // Interval over or target reached → bring the panel up
+        store.onAlert = { [weak self] in self?.showPanel() }
 
         // ⌃⌥T from any app → panel with the "new task" field focused
         hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in

@@ -16,6 +16,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key><string>local.focuslog</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>FocusLog reads the active browser tab to show which websites you used in the last interval. Nothing is stored.</string>
 </dict></plist>
 EOF
 codesign --force -s - "$APP"   # ad-hoc signature so macOS runs it locally

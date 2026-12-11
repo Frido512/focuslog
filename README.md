@@ -20,8 +20,14 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 - When the timer ends: the panel opens. Type what you did, tick tasks, press Enter.
 - **⌃⌥T** from any app opens the panel with the new-task field focused.
 - Open tasks at Start = the plan; the panel shows planned done / planned and unplanned extras.
+- **Target** (optional): total working time for the session. Counts only while the interval timer runs
+  (pause and check-in stop it). "+15 min" extends it. Reaching it opens the panel; the session ends only on End.
+- **Activity report**: during each interval the app notes the frontmost app every 5 s, and for Safari, Chrome,
+  Arc, Brave and Edge the domain of the active tab. The check-in shows the top 6 of each; the report is deleted
+  when you press Enter. It is kept in memory only and never written to disk. The first time a browser is in front,
+  macOS asks whether FocusLog may control it: allow it, or websites stay empty. Firefox can't be read.
 
 ## Data
 `~/Library/Application Support/FocusLog/`
 - `todos.json` — the list
-- `events.jsonl` — one line per event: start, pause, resume, checkin_due, checkin, todo_add/done/undone, end
+- `events.jsonl` — one line per event: start, pause, resume, checkin_due, checkin, target_reached, target_extend, todo_add/done/undone, end (no app or website data)
