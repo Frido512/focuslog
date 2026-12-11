@@ -1,0 +1,4 @@
+.build/
+FocusLog.app
+*.zip
+.DS_Store

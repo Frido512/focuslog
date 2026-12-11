@@ -1,0 +1,30 @@
+# Builds FocusLog.app on a GitHub-hosted Mac for every push to main
+# and publishes it as the release "latest" (one download link that always has the newest build).
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write           # needed to create the release
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app bundle
+        run: ./build.sh
+
+      - name: Zip app (ditto keeps the bundle intact)
+        run: ditto -c -k --keepParent FocusLog.app FocusLog.zip
+
+      - name: Replace the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest FocusLog.zip --title "FocusLog (latest build)" --notes "Built from ${{ github.sha }}"
