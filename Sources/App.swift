@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() { store = Store(); super.init() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
+
         // Menu-bar item: shows the timer, click toggles the panel
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
@@ -76,6 +78,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .paused:  statusItem.button?.title = "❚❚ \(store.breakClock)"   // break timer
         case .checkIn: statusItem.button?.title = "✎ \(fmtMS(store.answerElapsed))"   // answering time
         }
+    }
+
+    /// A menu-bar-only app shows no menus, but text fields still need one: ⌘C/⌘V/⌘X/⌘A/⌘Z reach them
+    /// through the Edit menu's key equivalents. The menu stays invisible; only its shortcuts are used.
+    private func installMainMenu() {
+        let app = NSMenu()
+        app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: "Quit FocusLog", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")   // ⇧⌘Z
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let main = NSMenu()
+        for menu in [app, edit] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            main.addItem(item)
+        }
+        NSApp.mainMenu = main
     }
 
     /// Logs a review that is still open, so its time isn't lost on quit.
