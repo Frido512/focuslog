@@ -30,6 +30,9 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   when you press Enter. It is kept in memory only and never written to disk. The first time a browser is in front,
   macOS asks whether FocusLog may control it: allow it, or websites stay empty. Firefox can't be read.
 
+- **History**: "History" in the panel opens a window with past sessions (today, this week or all): time span,
+  worked time and plan vs actual, the plan, and every check-in note with its time. It reads `events.jsonl`.
+
 ## Data
 `~/Library/Application Support/FocusLog/`
 - `todos.json` — the list

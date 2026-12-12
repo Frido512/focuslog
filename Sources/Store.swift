@@ -53,6 +53,7 @@ final class Store: ObservableObject {
     @Published var newSubtask = ""
     @Published var focusRequest = 0                             // bumped by the hotkey
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
+    var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
 
     private let sampler = UsageSampler()
     private var sessionStart: Date?
@@ -64,7 +65,7 @@ final class Store: ObservableObject {
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FocusLog")
     private var todosURL: URL { dir.appendingPathComponent("todos.json") }
-    private var eventsURL: URL { dir.appendingPathComponent("events.jsonl") }
+    var eventsURL: URL { dir.appendingPathComponent("events.jsonl") }
 
     init() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

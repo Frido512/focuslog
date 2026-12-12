@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store: Store
     private var statusItem: NSStatusItem!
     private var panel: NSPanel!
+    private var historyWindow: NSWindow?
     private var hotKey: HotKey?
     private var bag = Set<AnyCancellable>()
 
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Interval over or target reached → bring the panel up
         store.onAlert = { [weak self] in self?.showPanel() }
+        store.onShowHistory = { [weak self] in self?.showHistory() }
 
         // ⌃⌥T from any app → panel with the "new task" field focused
         hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
@@ -67,6 +69,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showPanel() {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens a fresh history window (re-reads the log each time) and hides the floating panel.
+    private func showHistory() {
+        historyWindow?.close()
+        let w = NSWindow(contentViewController: NSHostingController(rootView: HistoryView(url: store.eventsURL)))
+        w.title = "FocusLog History"
+        w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        w.setContentSize(NSSize(width: 460, height: 520))
+        w.isReleasedWhenClosed = false
+        w.center()
+        historyWindow = w
+        panel.orderOut(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
     }
 
     @objc private func togglePanel() {

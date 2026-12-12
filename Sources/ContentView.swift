@@ -93,6 +93,7 @@ struct ContentView: View {
 
             HStack {
                 Button("Clear done") { s.clearDone() }
+                Button("History") { s.onShowHistory?() }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
