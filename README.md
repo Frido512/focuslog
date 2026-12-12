@@ -30,6 +30,8 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   when you press Enter. It is kept in memory only and never written to disk. The first time a browser is in front,
   macOS asks whether FocusLog may control it: allow it, or websites stay empty. Firefox can't be read.
 
+- **Session review**: after End, the panel shows a summary until you dismiss it or start again: time span,
+  worked time (and target), breaks, plan vs actual, planned tasks still open, unplanned tasks done, check-in notes.
 - **History**: "History" in the panel opens a window with past sessions (today, this week or all), grouped by
   week with each week's total worked time, plus the period's total at the top. Each session shows its time span,
   worked and break time, plan vs actual, the plan, and every check-in note. Only ended sessions count toward totals.

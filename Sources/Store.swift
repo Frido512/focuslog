@@ -59,6 +59,7 @@ final class Store: ObservableObject {
     @Published var newSubtask = ""
     @Published var focusRequest = 0                             // bumped by the hotkey
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
+    @Published var review: SessionReview?                        // shown after End until dismissed
     var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
 
     private let sampler = UsageSampler()
@@ -71,6 +72,7 @@ final class Store: ObservableObject {
     private var pausedAt: Date?
     private var breakAlerted = false
     private var breakTotal: TimeInterval = 0
+    private var sessionNotes: [Session.Note] = []                 // for the end-of-session review
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FocusLog")
     private var todosURL: URL { dir.appendingPathComponent("todos.json") }
@@ -95,9 +97,10 @@ final class Store: ObservableObject {
     }
     /// Plan vs actual counts leaf tasks only: a parent is a container, its subtasks are the work.
     var plannedDone: Int { todos.filter { planned.contains($0.id) && $0.done }.count }
-    var unplannedDone: Int {
-        guard let sessionStart else { return 0 }
-        return todos.filter { !planned.contains($0.id) && isLeaf($0.id) && ($0.doneAt ?? .distantPast) > sessionStart }.count
+    var unplannedDone: Int { unplannedDoneTodos.count }
+    private var unplannedDoneTodos: [Todo] {
+        guard let sessionStart else { return [] }
+        return todos.filter { !planned.contains($0.id) && isLeaf($0.id) && ($0.doneAt ?? .distantPast) > sessionStart }
     }
     private func isLeaf(_ id: UUID) -> Bool { !todos.contains { $0.parentID == id } }
     private func descendants(of id: UUID) -> [UUID] {
@@ -123,6 +126,8 @@ final class Store: ObservableObject {
         target = targetOn ? TimeInterval(targetMinutes * 60) : 0
         targetAlerted = false
         breakTotal = 0
+        sessionNotes = []
+        review = nil
         planned = Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id))
         log("start", todos.filter { planned.contains($0.id) }.map(\.title).joined(separator: " | "))
         // One 1-second ticker for the whole session; each tick decides what to count by phase
@@ -154,6 +159,7 @@ final class Store: ObservableObject {
 
     func submitCheckIn() {
         log("checkin", note)
+        if !note.isEmpty { sessionNotes.append(Session.Note(at: Date(), text: note)) }
         note = ""
         recentApps = []; recentSites = []          // activity report is discarded once you've answered
         runInterval(TimeInterval(minutes * 60))
@@ -168,7 +174,15 @@ final class Store: ObservableObject {
     func end() {
         ticker?.invalidate(); ticker = nil
         if phase == .paused { finishBreak() }
-        if !note.isEmpty { log("checkin", note); note = "" }
+        if !note.isEmpty {
+            log("checkin", note); sessionNotes.append(Session.Note(at: Date(), text: note)); note = ""
+        }
+        review = SessionReview(
+            start: sessionStart ?? Date(), end: Date(), worked: worked, breaks: breakTotal, target: target,
+            plannedDone: plannedDone, plannedTotal: planned.count,
+            openPlanned: todos.filter { planned.contains($0.id) && !$0.done }.map(\.title),
+            unplannedDone: unplannedDoneTodos.map(\.title),
+            notes: sessionNotes)
         log("end", "worked \(fmtHM(worked)), breaks \(fmtHM(breakTotal)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned",
             worked: worked)
         phase = .idle; planned = []; sessionStart = nil; worked = 0; target = 0

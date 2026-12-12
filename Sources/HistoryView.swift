@@ -122,14 +122,21 @@ struct SessionRow: View {
                 .font(.headline)
             if let summary = s.summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
             if !s.plan.isEmpty { Text("Plan: " + s.plan).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-            ForEach(s.notes) { n in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(n.at.formatted(date: .omitted, time: .shortened))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Text(n.text)
-                }
-            }
+            ForEach(s.notes) { NoteRow(n: $0) }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// "09:45  note text" — used in history and in the session review.
+struct NoteRow: View {
+    let n: Session.Note
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(n.at.formatted(date: .omitted, time: .shortened))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text(n.text)
+        }
     }
 }

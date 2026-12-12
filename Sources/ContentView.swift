@@ -45,6 +45,12 @@ struct ContentView: View {
                 Toggle("Focus mode", isOn: $s.useFocus)
             }
 
+            // Review of the session that just ended
+            if s.phase == .idle, let r = s.review {
+                Divider()
+                ReviewView(r: r) { s.review = nil }
+            }
+
             // Break timer: shown while paused; its length is set before pausing (applies to the next pause)
             if s.phase == .paused {
                 Text(s.breakLength == 0 ? "Break \(s.breakClock)"
