@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var s: Store
-    enum Field { case note, add }
+    enum Field { case note, add, sub }
     @FocusState private var field: Field?
 
     var body: some View {
@@ -63,12 +63,28 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            // Todo list: click to check/uncheck
-            ForEach(s.todos) { t in
-                Button { s.toggle(t.id) } label: {
-                    Label(t.title, systemImage: t.done ? "checkmark.square.fill" : "square").strikethrough(t.done)
+            // Todo tree: click to check/uncheck, "+" adds a subtask right below
+            ForEach(s.rows) { r in
+                HStack {
+                    Button { s.toggle(r.todo.id) } label: {
+                        Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
+                            .strikethrough(r.todo.done)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button { s.newSubtask = ""; s.addingUnder = r.todo.id } label: { Image(systemName: "plus") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Add subtask")
                 }
-                .buttonStyle(.plain)
+                .padding(.leading, CGFloat(r.depth) * 18)
+
+                if s.addingUnder == r.todo.id {
+                    TextField("Subtask — Enter to add, Esc to cancel", text: $s.newSubtask)
+                        .focused($field, equals: .sub)
+                        .onSubmit { s.addSubtask() }
+                        .onExitCommand { s.cancelSubtask() }
+                        .onAppear { DispatchQueue.main.async { field = .sub } }
+                        .padding(.leading, CGFloat(r.depth + 1) * 18)
+                }
             }
 
             TextField("New task — Enter to add (⌃⌥T from anywhere)", text: $s.newTodo)

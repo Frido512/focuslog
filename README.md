@@ -19,7 +19,10 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 - Click the menu-bar icon (◯) to open the panel. Set minutes, add tasks, then Start.
 - When the timer ends: the panel opens. Type what you did, tick tasks, press Enter.
 - **⌃⌥T** from any app opens the panel with the new-task field focused.
-- Open tasks at Start = the plan; the panel shows planned done / planned and unplanned extras.
+- **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.
+  Checking a task also checks its subtasks; "Clear done" removes done tasks with their subtasks.
+- Open tasks at Start = the plan (only tasks without subtasks count, since a parent is just a container);
+  the panel shows planned done / planned and unplanned extras.
 - **Target** (optional): total working time for the session. Counts only while the interval timer runs
   (pause and check-in stop it). "+15 min" extends it. Reaching it opens the panel; the session ends only on End.
 - **Activity report**: during each interval the app notes the frontmost app every 5 s, and for Safari, Chrome,

@@ -7,7 +7,11 @@ struct Todo: Codable, Identifiable {
     var title: String
     var done = false
     var doneAt: Date? = nil
+    var parentID: UUID? = nil   // set for subtasks; missing in older files → top-level
 }
+
+/// A todo as shown in the list: tree order, with its nesting depth.
+struct TodoRow: Identifiable { let todo: Todo; let depth: Int; var id: UUID { todo.id } }
 
 /// One line in events.jsonl — the raw log every later layer (stats, sync) builds on.
 struct Event: Codable { let at: Date; let kind: String; let text: String }
@@ -40,12 +44,14 @@ final class Store: ObservableObject {
     @Published private(set) var remaining: TimeInterval = 0      // current interval
     @Published private(set) var worked: TimeInterval = 0         // active time: only while running
     @Published private(set) var target: TimeInterval = 0         // 0 = no target this session
-    @Published private(set) var planned = Set<UUID>()            // open todos at start = the plan
+    @Published private(set) var planned = Set<UUID>()            // open leaf tasks at start = the plan
     @Published private(set) var recentApps: [Usage] = []         // last interval; cleared after the report
     @Published private(set) var recentSites: [Usage] = []
     @Published var note = ""
     @Published var newTodo = ""
-    @Published var focusRequest = 0                              // bumped by the hotkey
+    @Published var addingUnder: UUID?                            // task showing the inline subtask field
+    @Published var newSubtask = ""
+    @Published var focusRequest = 0                             // bumped by the hotkey
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
 
     private let sampler = UsageSampler()
@@ -62,14 +68,30 @@ final class Store: ObservableObject {
 
     init() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let d = try? Data(contentsOf: todosURL), let t = try? JSONDecoder().decode([Todo].self, from: d) { todos = t }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601   // must match saveTodos()
+        if let d = try? Data(contentsOf: todosURL), let t = try? dec.decode([Todo].self, from: d) { todos = t }
     }
 
     // MARK: Derived values
+    /// Tasks in tree order (each parent followed by its subtasks). A subtask whose parent is gone shows top-level.
+    var rows: [TodoRow] {
+        let ids = Set(todos.map(\.id))
+        func parent(of t: Todo) -> UUID? { t.parentID.flatMap { ids.contains($0) ? $0 : nil } }
+        func walk(_ parentID: UUID?, _ depth: Int) -> [TodoRow] {
+            todos.filter { parent(of: $0) == parentID }
+                .flatMap { t in [TodoRow(todo: t, depth: depth)] + walk(t.id, depth + 1) }
+        }
+        return walk(nil, 0)
+    }
+    /// Plan vs actual counts leaf tasks only: a parent is a container, its subtasks are the work.
     var plannedDone: Int { todos.filter { planned.contains($0.id) && $0.done }.count }
     var unplannedDone: Int {
         guard let sessionStart else { return 0 }
-        return todos.filter { !planned.contains($0.id) && ($0.doneAt ?? .distantPast) > sessionStart }.count
+        return todos.filter { !planned.contains($0.id) && isLeaf($0.id) && ($0.doneAt ?? .distantPast) > sessionStart }.count
+    }
+    private func isLeaf(_ id: UUID) -> Bool { !todos.contains { $0.parentID == id } }
+    private func descendants(of id: UUID) -> [UUID] {
+        todos.filter { $0.parentID == id }.flatMap { [$0.id] + descendants(of: $0.id) }
     }
     var targetReached: Bool { target > 0 && worked >= target }
     var clock: String {
@@ -83,7 +105,7 @@ final class Store: ObservableObject {
         worked = 0
         target = targetOn ? TimeInterval(targetMinutes * 60) : 0
         targetAlerted = false
-        planned = Set(todos.filter { !$0.done }.map(\.id))
+        planned = Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id))
         log("start", todos.filter { planned.contains($0.id) }.map(\.title).joined(separator: " | "))
         // One 1-second ticker for the whole session; each tick decides what to count by phase
         lastTick = Date()
@@ -179,14 +201,36 @@ final class Store: ObservableObject {
         log("todo_add", t)
     }
 
-    func toggle(_ id: UUID) {
-        guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
-        todos[i].done.toggle()
-        todos[i].doneAt = todos[i].done ? Date() : nil
-        log(todos[i].done ? "todo_done" : "todo_undone", todos[i].title)
+    func addSubtask() {
+        let t = newSubtask.trimmingCharacters(in: .whitespaces)
+        defer { cancelSubtask() }
+        guard let parent = addingUnder, !t.isEmpty,
+              let parentTitle = todos.first(where: { $0.id == parent })?.title else { return }
+        todos.append(Todo(title: t, parentID: parent))
+        log("todo_add", "\(parentTitle) > \(t)")
     }
 
-    func clearDone() { todos.removeAll { $0.done } }
+    func cancelSubtask() { addingUnder = nil; newSubtask = "" }
+
+    /// Checking a task also checks its open subtasks; unchecking affects only the task itself.
+    func toggle(_ id: UUID) {
+        guard let item = todos.first(where: { $0.id == id }) else { return }
+        let done = !item.done
+        let affected = Set(done ? [id] + descendants(of: id) : [id])
+        var updated = todos                       // edit a copy so the list is saved once
+        for i in updated.indices where affected.contains(updated[i].id) && updated[i].done != done {
+            updated[i].done = done
+            updated[i].doneAt = done ? Date() : nil
+        }
+        todos = updated
+        log(done ? "todo_done" : "todo_undone", item.title)
+    }
+
+    /// Removes done tasks together with their subtasks.
+    func clearDone() {
+        let gone = Set(todos.filter(\.done).flatMap { [$0.id] + descendants(of: $0.id) })
+        todos.removeAll { gone.contains($0.id) }
+    }
 
     // MARK: Side effects
     /// Runs the Shortcuts "FocusLog On" / "FocusLog Off" (apps can't set macOS Focus directly).
