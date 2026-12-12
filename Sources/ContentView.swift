@@ -5,9 +5,35 @@ struct ContentView: View {
     @ObservedObject var notion: NotionSync
     enum Field { case note, add, sub }
     @FocusState private var field: Field?
-    @State private var listHeight: CGFloat = 0   // measured height of the task list
+    @State private var listHeight: CGFloat = 0      // measured height of the task list
+    @State private var contentHeight: CGFloat = 0   // measured height of everything above the bottom row
+
+    /// Tallest the scrolling part may get: the screen minus title bar, bottom row and a margin.
+    private var maxContentHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 800) - 110 }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Everything but the bottom row scrolls once the panel would outgrow the screen,
+            // so the bottom row (with Quit) always stays reachable
+            ScrollView {
+                content
+                    .padding()
+                    .background(GeometryReader { g in Color.clear.preference(key: PanelHeightKey.self, value: g.size.height) })
+            }
+            .frame(height: min(contentHeight, maxContentHeight))
+            .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
+            Divider()
+            footer
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+        }
+        .frame(width: 340)
+        // Hotkey → focus the add field; check-in → focus the note field
+        .onReceive(s.$focusRequest.dropFirst()) { _ in field = .add }
+        .onReceive(s.$phase) { if $0 == .checkIn { field = .note } }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Interval timer + length (locked while a session runs)
             HStack {
@@ -124,26 +150,25 @@ struct ContentView: View {
             TextField("New task — Enter to add (⌃⌥T from anywhere)", text: $s.newTodo)
                 .focused($field, equals: .add)
                 .onSubmit { s.addTodo() }
-
-            HStack {
-                Button("Clear done") { s.clearDone() }
-                Button("History") { s.onShowHistory?() }
-                Button("Settings") { s.onShowSettings?() }
-                if notion.configured && s.phase == .idle {
-                    Button(notion.busy ? "Syncing…" : "Sync") { Task { await notion.sync(s) } }
-                        .disabled(notion.busy)
-                        .help(notion.status)
-                }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-            .font(.caption)
         }
-        .padding()
-        .frame(width: 340)
-        // Hotkey → focus the add field; check-in → focus the note field
-        .onReceive(s.$focusRequest.dropFirst()) { _ in field = .add }
-        .onReceive(s.$phase) { if $0 == .checkIn { field = .note } }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Bottom row, outside the scroll area so it is always visible.
+    private var footer: some View {
+        HStack {
+            Button("Clear done") { s.clearDone() }
+            Button("History") { s.onShowHistory?() }
+            Button("Settings") { s.onShowSettings?() }
+            if notion.configured && s.phase == .idle {
+                Button(notion.busy ? "Syncing…" : "Sync") { Task { await notion.sync(s) } }
+                    .disabled(notion.busy)
+                    .help(notion.status)
+            }
+            Spacer()
+            Button("Quit") { NSApp.terminate(nil) }
+        }
+        .font(.caption)
     }
 
     /// One task: checkbox, title, "+" for a subtask, and the inline subtask field when adding.
@@ -173,6 +198,12 @@ struct ContentView: View {
 
 /// Carries the task list's content height up, so the scroll area is only as tall as needed.
 private struct HeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Same for the whole panel content above the bottom row.
+private struct PanelHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

@@ -17,6 +17,9 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 
 ## Use
 - Click the menu-bar icon (◯) to open the panel. Set minutes, add tasks, then Start.
+- **Quit**: the panel's bottom row (always visible; the rest scrolls if the panel would outgrow the screen),
+  right-click the menu-bar icon → Quit FocusLog, or ⌘Q while a FocusLog window is in front.
+  Quitting mid-session ends the session first, so it is saved like clicking End.
 - The task list scrolls once it is taller than the panel allows.
 - **⌃⌥T** from any app opens the panel with the new-task field focused.
 - **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.

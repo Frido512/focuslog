@@ -34,7 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu-bar item: shows the timer, click toggles the panel
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
-        statusItem.button?.action = #selector(togglePanel)
+        statusItem.button?.action = #selector(statusItemClicked)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])   // right-click → menu
         store.objectWillChange.receive(on: RunLoop.main)
             .sink { [weak self] in self?.refreshTitle() }.store(in: &bag)
         refreshTitle()
@@ -106,7 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Logs a review that is still open, so its time isn't lost on quit.
-    func applicationWillTerminate(_ notification: Notification) { store.finishReview() }
+    /// Quitting mid-session ends it properly (so history gets its end and worked time), then logs an open review.
+    func applicationWillTerminate(_ notification: Notification) {
+        if store.phase != .idle { store.end() }
+        store.finishReview()
+    }
 
     private func syncNotion() {
         Task { await notion.sync(store) }
@@ -148,6 +153,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePanel() {
         panel.isVisible ? panel.orderOut(nil) : showPanel()
     }
+
+    /// Left click toggles the panel; right-click or control-click shows a menu that works however big the panel is.
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return togglePanel() }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open FocusLog", action: #selector(menuOpen), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "History", action: #selector(menuHistory), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings", action: #selector(menuSettings), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit FocusLog", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu                 // attach only for this click, so left clicks keep toggling
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func menuOpen() { showPanel() }
+    @objc private func menuHistory() { showHistory() }
+    @objc private func menuSettings() { showSettings() }
 }
 
 /// System-wide hotkey via Carbon. Needs no Accessibility permission.
