@@ -3,7 +3,7 @@ import SwiftUI
 /// Notion connection: token (stored in the Keychain), page/database links, toggle choice.
 struct SettingsView: View {
     @ObservedObject var sync: NotionSync
-    let store: Store
+    @ObservedObject var store: Store
     @State private var token = ""
 
     var body: some View {
@@ -28,6 +28,7 @@ struct SettingsView: View {
             Picker("On pages with toggles, read", selection: $sync.pick) {
                 ForEach(WeekPick.allCases) { Text($0.rawValue).tag($0) }
             }
+            Toggle("Show toggle titles (e.g. weeks) as headings in the task list", isOn: $store.showHeadings)
 
             HStack {
                 Button("Sync now") { Task { await sync.sync(store) } }.disabled(sync.busy)

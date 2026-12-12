@@ -9,10 +9,23 @@ struct Todo: Codable, Identifiable {
     var doneAt: Date? = nil
     var parentID: UUID? = nil    // set for subtasks; missing in older files → top-level
     var notionID: String? = nil  // set for tasks imported from Notion
+    var section: String? = nil   // Notion toggle title it belongs to; shown as a heading, never a task
 }
 
 /// A todo as shown in the list: tree order, with its nesting depth.
 struct TodoRow: Identifiable { let todo: Todo; let depth: Int; var id: UUID { todo.id } }
+
+/// One line of the task list: a heading (not a task) or a task.
+enum ListEntry: Identifiable {
+    case heading(String, position: Int)   // position keeps ids unique when titles repeat
+    case task(TodoRow)
+    var id: String {
+        switch self {
+        case .heading(let title, let position): return "h\(position):" + title
+        case .task(let row):      return row.id.uuidString
+        }
+    }
+}
 
 /// One line in events.jsonl — the raw log every later layer (stats, sync) builds on.
 /// `worked` (seconds): session total on "end", interval time on "checkin", extra review time on "review".
@@ -50,6 +63,9 @@ final class Store: ObservableObject {
     }
     @Published var breakMinutes = UserDefaults.standard.object(forKey: "breakMinutes") as? Int ?? 5 {   // 0 = no timer
         didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") }
+    }
+    @Published var showHeadings = UserDefaults.standard.object(forKey: "showHeadings") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showHeadings, forKey: "showHeadings") }
     }
 
     // MARK: Session state
@@ -115,6 +131,21 @@ final class Store: ObservableObject {
                 .flatMap { t in [TodoRow(todo: t, depth: depth)] + walk(t.id, depth + 1) }
         }
         return walk(nil, 0)
+    }
+    /// What the task list shows: tasks in tree order, with a heading wherever the Notion section changes.
+    /// Tasks without a section after a section get an "Other" heading, so they don't look like part of it.
+    var listEntries: [ListEntry] {
+        guard showHeadings else { return rows.map { .task($0) } }
+        var out: [ListEntry] = []
+        var current: String?? = .none   // .none = nothing shown yet
+        for r in rows {
+            if r.depth == 0, current != .some(r.todo.section) {
+                if r.todo.section != nil || current != .none { out.append(.heading(r.todo.section ?? "Other", position: out.count)) }
+                current = .some(r.todo.section)
+            }
+            out.append(.task(r))
+        }
+        return out
     }
     /// Plan vs actual counts leaf tasks only: a parent is a container, its subtasks are the work.
     var plannedDone: Int { todos.filter { planned.contains($0.id) && $0.done }.count }
@@ -376,18 +407,19 @@ final class Store: ObservableObject {
     func applyNotion(_ items: [NotionItem]) {
         var existing = Dictionary(todos.compactMap { t in t.notionID.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         var mirrored: [Todo] = []
-        func add(_ items: [NotionItem], parent: UUID?) {
+        func add(_ items: [NotionItem], parent: UUID?, section: String?) {
             for it in items {
                 guard existing[it.id] != nil || !it.allChecked else { continue }
                 var t = existing.removeValue(forKey: it.id) ?? Todo(title: it.title, notionID: it.id)
                 t.title = it.title
                 t.parentID = parent
+                t.section = it.section ?? section   // subtasks inherit their parent's heading
                 if it.checked && !t.done { t.done = true; t.doneAt = Date() }
                 mirrored.append(t)
-                add(it.children, parent: t.id)
+                add(it.children, parent: t.id, section: t.section)
             }
         }
-        add(items, parent: nil)
+        add(items, parent: nil, section: nil)
         todos = mirrored + todos.filter { $0.notionID == nil }
     }
 

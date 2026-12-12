@@ -17,6 +17,7 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 
 ## Use
 - Click the menu-bar icon (◯) to open the panel. Set minutes, add tasks, then Start.
+- The task list scrolls once it is taller than the panel allows.
 - **⌃⌥T** from any app opens the panel with the new-task field focused.
 - **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.
   Checking a task also checks its subtasks; "Clear done" removes done tasks with their subtasks.
@@ -52,7 +53,8 @@ check-in with its interval time and checked tasks. Only ended sessions count tow
 3. In FocusLog: Settings → paste the token (stored in the macOS Keychain) and the links, one per line.
 
 Pages: to-dos are imported, nested to-dos become subtasks. If the page groups to-dos in toggles (e.g. one per week),
-FocusLog reads only the last toggle by default (or the first, or the whole page). Databases: each row is a task, its
+FocusLog reads only the last toggle by default (or the first, or the whole page). Toggle titles appear as headings
+above their tasks (never as tasks); turn them off in Settings. Databases: each row is a task, its
 title is the name and its checkbox property marks it done.
 
 FocusLog never writes to Notion. It syncs at launch, after each session and every 30 minutes (or "Sync"), never

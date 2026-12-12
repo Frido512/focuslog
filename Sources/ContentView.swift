@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject var notion: NotionSync
     enum Field { case note, add, sub }
     @FocusState private var field: Field?
+    @State private var listHeight: CGFloat = 0   // measured height of the task list
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -102,29 +103,23 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            // Todo tree: click to check/uncheck, "+" adds a subtask right below
-            ForEach(s.rows) { r in
-                HStack {
-                    Button { s.toggle(r.todo.id) } label: {
-                        Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
-                            .strikethrough(r.todo.done)
+            // Task list: headings + task tree, scrolls once taller than 300 pt
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(s.listEntries) { entry in
+                        switch entry {
+                        case .heading(let title, _):
+                            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
+                        case .task(let r):
+                            taskRow(r)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    Button { s.newSubtask = ""; s.addingUnder = r.todo.id } label: { Image(systemName: "plus") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Add subtask")
                 }
-                .padding(.leading, CGFloat(r.depth) * 18)
-
-                if s.addingUnder == r.todo.id {
-                    TextField("Subtask — Enter to add, Esc to cancel", text: $s.newSubtask)
-                        .focused($field, equals: .sub)
-                        .onSubmit { s.addSubtask() }
-                        .onExitCommand { s.cancelSubtask() }
-                        .onAppear { DispatchQueue.main.async { field = .sub } }
-                        .padding(.leading, CGFloat(r.depth + 1) * 18)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
             }
+            .frame(height: min(listHeight, 300))
+            .onPreferenceChange(HeightKey.self) { listHeight = $0 }
 
             TextField("New task — Enter to add (⌃⌥T from anywhere)", text: $s.newTodo)
                 .focused($field, equals: .add)
@@ -150,6 +145,36 @@ struct ContentView: View {
         .onReceive(s.$focusRequest.dropFirst()) { _ in field = .add }
         .onReceive(s.$phase) { if $0 == .checkIn { field = .note } }
     }
+
+    /// One task: checkbox, title, "+" for a subtask, and the inline subtask field when adding.
+    @ViewBuilder private func taskRow(_ r: TodoRow) -> some View {
+        HStack {
+            Button { s.toggle(r.todo.id) } label: {
+                Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
+                    .strikethrough(r.todo.done)
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Button { s.newSubtask = ""; s.addingUnder = r.todo.id } label: { Image(systemName: "plus") }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Add subtask")
+        }
+        .padding(.leading, CGFloat(r.depth) * 18)
+
+        if s.addingUnder == r.todo.id {
+            TextField("Subtask — Enter to add, Esc to cancel", text: $s.newSubtask)
+                .focused($field, equals: .sub)
+                .onSubmit { s.addSubtask() }
+                .onExitCommand { s.cancelSubtask() }
+                .onAppear { DispatchQueue.main.async { field = .sub } }
+                .padding(.leading, CGFloat(r.depth + 1) * 18)
+        }
+    }
+}
+
+/// Carries the task list's content height up, so the scroll area is only as tall as needed.
+private struct HeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Compact "name ……… 8m" list for the check-in report.

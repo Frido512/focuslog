@@ -7,6 +7,7 @@ struct NotionItem {
     let title: String
     let checked: Bool
     var children: [NotionItem] = []
+    var section: String? = nil   // title of the toggle it sits in (e.g. "Week 50"), shown as a heading
     var allChecked: Bool { checked && children.allSatisfy(\.allChecked) }
 }
 
@@ -77,11 +78,26 @@ struct NotionClient {
     private func readPage(_ id: String, pick: WeekPick) async throws -> [NotionItem] {
         let top = try await children(of: id)
         let sections = top.filter(Self.isSection)
-        guard pick != .all, let section = pick == .last ? sections.last : sections.first,
-              let sectionID = section["id"] as? String else {
-            return try await todos(in: top)
+        if pick != .all, let chosen = pick == .last ? sections.last : sections.first {
+            return try await section(chosen)
         }
-        return try await todos(in: children(of: sectionID))
+        // Whole page (or no toggles): keep page order; to-dos inside a toggle carry its title
+        var out: [NotionItem] = []
+        for block in top {
+            if Self.isSection(block) { out += try await section(block) } else { out += try await todos(in: [block]) }
+        }
+        return out
+    }
+
+    /// The to-dos inside one toggle, tagged with the toggle's title.
+    private func section(_ block: [String: Any]) async throws -> [NotionItem] {
+        guard let id = block["id"] as? String, let type = block["type"] as? String else { return [] }
+        let title = Self.text((block[type] as? [String: Any])?["rich_text"])
+        return try await todos(in: children(of: id)).map { item in
+            var item = item
+            item.section = title.isEmpty ? nil : title
+            return item
+        }
     }
 
     /// Toggles and toggleable headings group to-dos (e.g. one per week).
