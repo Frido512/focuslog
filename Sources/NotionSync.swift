@@ -198,13 +198,18 @@ final class NotionSync: ObservableObject {
     }
     var configured: Bool { hasToken && !links.isEmpty }
 
+    /// Stores the token and reports whether the Keychain accepted it.
     func saveToken(_ token: String) {
         Keychain.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         hasToken = Keychain.token != nil
+        status = hasToken ? "Token saved." : "Couldn't save the token in the Keychain."
     }
 
+    /// Syncs, or says in `status` what is missing.
     func sync(_ store: Store) async {
-        guard configured, !busy, let token = Keychain.token else { return }
+        guard !busy else { return }
+        guard let token = Keychain.token else { status = "Paste your token and click Save first."; return }
+        guard !links.isEmpty else { status = "Add a page or database link (one per line)."; return }
         guard store.phase == .idle else { status = "Syncs when the session ends."; return }
         busy = true
         defer { busy = false }

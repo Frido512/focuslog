@@ -12,8 +12,12 @@ struct SettingsView: View {
 
             HStack {
                 SecureField(sync.hasToken ? "Token saved; paste a new one to replace it" : "Integration token", text: $token)
-                Button("Save") { sync.saveToken(token); token = "" }.disabled(token.isEmpty)
+                    .onSubmit(saveToken)   // Enter saves too
+                Button("Save", action: saveToken).disabled(token.isEmpty)
             }
+            Label(sync.hasToken ? "Token saved in the Keychain" : "No token saved yet",
+                  systemImage: sync.hasToken ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .font(.caption).foregroundStyle(sync.hasToken ? Color.green : Color.orange)
 
             Text("Pages or databases, one link per line").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $sync.sources)
@@ -26,8 +30,9 @@ struct SettingsView: View {
             }
 
             HStack {
-                Button("Sync now") { Task { await sync.sync(store) } }.disabled(!sync.configured || sync.busy)
+                Button("Sync now") { Task { await sync.sync(store) } }.disabled(sync.busy)
                 Text(sync.busy ? "Syncing…" : sync.status).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text("""
@@ -40,5 +45,13 @@ struct SettingsView: View {
         }
         .padding()
         .frame(width: 460)
+    }
+
+    /// Saves the token, then syncs right away if links are already there.
+    private func saveToken() {
+        guard !token.isEmpty else { return }
+        sync.saveToken(token)
+        token = ""
+        if sync.configured { Task { await sync.sync(store) } }
     }
 }
