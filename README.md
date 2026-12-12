@@ -30,10 +30,13 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   when you press Enter. It is kept in memory only and never written to disk. The first time a browser is in front,
   macOS asks whether FocusLog may control it: allow it, or websites stay empty. Firefox can't be read.
 
-- **History**: "History" in the panel opens a window with past sessions (today, this week or all): time span,
-  worked time and plan vs actual, the plan, and every check-in note with its time. It reads `events.jsonl`.
+- **History**: "History" in the panel opens a window with past sessions (today, this week or all), grouped by
+  week with each week's total worked time, plus the period's total at the top. Each session shows its time span,
+  worked and break time, plan vs actual, the plan, and every check-in note. Only ended sessions count toward totals.
+- **Break timer**: set "Break N min" (0 = no timer). Pause starts a countdown, shown in the panel and menu bar;
+  when it runs out the panel opens. Resuming stays manual; until then it counts the overtime (+mm:ss).
 
 ## Data
 `~/Library/Application Support/FocusLog/`
 - `todos.json` — the list
-- `events.jsonl` — one line per event: start, pause, resume, checkin_due, checkin, target_reached, target_extend, todo_add/done/undone, end (no app or website data)
+- `events.jsonl` — one line per event: start, pause, resume, checkin_due, checkin, break_over, target_reached, target_extend, todo_add/done/undone, end (with worked seconds; no app or website data)

@@ -8,7 +8,8 @@ struct Session: Identifiable {
     let start: Date
     let plan: String          // planned task titles, " | "-separated
     var end: Date?
-    var summary: String?      // "worked 1:12, planned 2/5 done, +1 unplanned"
+    var summary: String?      // "worked 1:12, breaks 0:10, planned 2/5 done, +1 unplanned"
+    var worked: TimeInterval? // nil while running or when no end was recorded
     var notes: [Note] = []
 
     /// Reads the event log; skips unreadable lines. Newest session first.
@@ -24,13 +25,31 @@ struct Session: Identifiable {
             case "checkin" where !e.text.isEmpty:
                 if let i = out.indices.last { out[i].notes.append(Note(at: e.at, text: e.text)) }
             case "end":
-                if let i = out.indices.last, out[i].end == nil { out[i].end = e.at; out[i].summary = e.text }
+                if let i = out.indices.last, out[i].end == nil {
+                    out[i].end = e.at; out[i].summary = e.text
+                    out[i].worked = e.worked ?? parseWorked(e.text)
+                }
             default:
                 break
             }
         }
         return out.reversed()
     }
+
+    /// Older logs only have "worked H:MM, …" in the text.
+    static func parseWorked(_ text: String) -> TimeInterval? {
+        guard text.hasPrefix("worked "), let hm = text.dropFirst(7).split(separator: ",").first else { return nil }
+        let p = hm.split(separator: ":").compactMap { Double($0) }
+        return p.count == 2 ? p[0] * 3600 + p[1] * 60 : nil
+    }
+}
+
+/// Sessions of one calendar week, with their summed worked time.
+struct WeekGroup: Identifiable {
+    let start: Date
+    let sessions: [Session]
+    var id: Date { start }
+    var worked: TimeInterval { sessions.compactMap(\.worked).reduce(0, +) }
 }
 
 struct HistoryView: View {
@@ -51,6 +70,13 @@ struct HistoryView: View {
         }
     }
 
+    /// Shown sessions grouped by week, newest week first (order inside a week is kept).
+    private var weeks: [WeekGroup] {
+        let cal = Calendar.current
+        let groups = Dictionary(grouping: shown) { cal.dateInterval(of: .weekOfYear, for: $0.start)?.start ?? $0.start }
+        return groups.map { WeekGroup(start: $0.key, sessions: $0.value) }.sorted { $0.start > $1.start }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -59,6 +85,8 @@ struct HistoryView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 260)
                 Spacer()
+                Text("\(fmtHM(shown.compactMap(\.worked).reduce(0, +))) worked")   // total for the period
+                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Button("Reload") { sessions = Session.load(from: url) }
             }
             .padding()
@@ -67,7 +95,15 @@ struct HistoryView: View {
                 Text("No sessions in this period.").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(shown) { SessionRow(s: $0) }
+                List {
+                    ForEach(weeks) { w in
+                        Section {
+                            ForEach(w.sessions) { SessionRow(s: $0) }
+                        } header: {
+                            Text("Week of \(w.start.formatted(.dateTime.day().month())) · \(fmtHM(w.worked)) worked · \(w.sessions.count) session\(w.sessions.count == 1 ? "" : "s")")
+                        }
+                    }
+                }
             }
         }
         .frame(minWidth: 420, minHeight: 360)

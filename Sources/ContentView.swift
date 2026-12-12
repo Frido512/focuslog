@@ -45,6 +45,18 @@ struct ContentView: View {
                 Toggle("Focus mode", isOn: $s.useFocus)
             }
 
+            // Break timer: shown while paused; its length is set before pausing (applies to the next pause)
+            if s.phase == .paused {
+                Text(s.breakLength == 0 ? "Break \(s.breakClock)"
+                     : s.breakOver ? "Break over \(s.breakClock)" : "Break \(s.breakClock) left")
+                    .font(.callout)
+                    .foregroundStyle(s.breakOver ? Color.orange : Color.secondary)
+            } else if s.phase != .checkIn {
+                Stepper(s.breakMinutes == 0 ? "Break: no timer" : "Break \(s.breakMinutes) min",
+                        value: $s.breakMinutes, in: 0...60)
+                    .font(.callout)
+            }
+
             // Check-in: activity report of the last interval, then your note
             if s.phase == .checkIn {
                 Text("What did you do in the last \(s.minutes) min?").font(.headline)

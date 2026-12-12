@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
 
-        // Interval over or target reached → bring the panel up
+        // Interval over, target reached or break over → bring the panel up
         store.onAlert = { [weak self] in self?.showPanel() }
         store.onShowHistory = { [weak self] in self?.showHistory() }
 
@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch store.phase {
         case .idle:    statusItem.button?.title = "◯"
         case .running: statusItem.button?.title = "● \(store.clock)"
-        case .paused:  statusItem.button?.title = "❚❚ \(store.clock)"
+        case .paused:  statusItem.button?.title = "❚❚ \(store.breakClock)"   // break timer
         case .checkIn: statusItem.button?.title = "✎ check in"
         }
     }

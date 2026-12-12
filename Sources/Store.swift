@@ -14,7 +14,8 @@ struct Todo: Codable, Identifiable {
 struct TodoRow: Identifiable { let todo: Todo; let depth: Int; var id: UUID { todo.id } }
 
 /// One line in events.jsonl — the raw log every later layer (stats, sync) builds on.
-struct Event: Codable { let at: Date; let kind: String; let text: String }
+/// `worked` (seconds) is set on "end" events; older logs don't have it.
+struct Event: Codable { let at: Date; let kind: String; let text: String; var worked: TimeInterval? = nil }
 
 /// One row of the check-in activity report.
 struct Usage: Identifiable { let name: String; let secs: TimeInterval; var id: String { name } }
@@ -38,6 +39,9 @@ final class Store: ObservableObject {
     @Published var targetMinutes = UserDefaults.standard.object(forKey: "targetMinutes") as? Int ?? 120 {
         didSet { UserDefaults.standard.set(targetMinutes, forKey: "targetMinutes") }
     }
+    @Published var breakMinutes = UserDefaults.standard.object(forKey: "breakMinutes") as? Int ?? 5 {   // 0 = no timer
+        didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") }
+    }
 
     // Session state
     @Published private(set) var phase = Phase.idle
@@ -47,6 +51,8 @@ final class Store: ObservableObject {
     @Published private(set) var planned = Set<UUID>()            // open leaf tasks at start = the plan
     @Published private(set) var recentApps: [Usage] = []         // last interval; cleared after the report
     @Published private(set) var recentSites: [Usage] = []
+    @Published private(set) var breakElapsed: TimeInterval = 0   // current pause
+    @Published private(set) var breakLength: TimeInterval = 0    // fixed when the pause starts; 0 = no timer
     @Published var note = ""
     @Published var newTodo = ""
     @Published var addingUnder: UUID?                            // task showing the inline subtask field
@@ -62,6 +68,9 @@ final class Store: ObservableObject {
     private var lastTick = Date()
     private var sinceSample: TimeInterval = 0
     private var targetAlerted = false
+    private var pausedAt: Date?
+    private var breakAlerted = false
+    private var breakTotal: TimeInterval = 0
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FocusLog")
     private var todosURL: URL { dir.appendingPathComponent("todos.json") }
@@ -95,6 +104,13 @@ final class Store: ObservableObject {
         todos.filter { $0.parentID == id }.flatMap { [$0.id] + descendants(of: $0.id) }
     }
     var targetReached: Bool { target > 0 && worked >= target }
+    var breakOver: Bool { breakLength > 0 && breakElapsed >= breakLength }
+    /// Break countdown, "+mm:ss" once over; counts up when there is no break timer.
+    var breakClock: String {
+        let left = breakLength - breakElapsed
+        let s = Int(breakLength == 0 ? breakElapsed : abs(left))
+        return (breakLength > 0 && left < 0 ? "+" : "") + String(format: "%02d:%02d", s / 60, s % 60)
+    }
     var clock: String {
         let s = Int(phase == .idle ? Double(minutes * 60) : remaining.rounded(.up))
         return String(format: "%02d:%02d", s / 60, s % 60)
@@ -106,6 +122,7 @@ final class Store: ObservableObject {
         worked = 0
         target = targetOn ? TimeInterval(targetMinutes * 60) : 0
         targetAlerted = false
+        breakTotal = 0
         planned = Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id))
         log("start", todos.filter { planned.contains($0.id) }.map(\.title).joined(separator: " | "))
         // One 1-second ticker for the whole session; each tick decides what to count by phase
@@ -122,13 +139,15 @@ final class Store: ObservableObject {
         guard phase == .running else { return }
         remaining = max(0, endsAt?.timeIntervalSinceNow ?? 0)
         phase = .paused
+        pausedAt = Date(); breakElapsed = 0; breakAlerted = false
+        breakLength = TimeInterval(breakMinutes * 60)
         log("pause")
         focus(false)
     }
 
     func resume() {
         guard phase == .paused else { return }
-        log("resume")
+        finishBreak()
         runInterval(remaining)
         focus(true)
     }
@@ -148,11 +167,20 @@ final class Store: ObservableObject {
 
     func end() {
         ticker?.invalidate(); ticker = nil
+        if phase == .paused { finishBreak() }
         if !note.isEmpty { log("checkin", note); note = "" }
-        log("end", "worked \(fmtHM(worked)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned")
+        log("end", "worked \(fmtHM(worked)), breaks \(fmtHM(breakTotal)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned",
+            worked: worked)
         phase = .idle; planned = []; sessionStart = nil; worked = 0; target = 0
         recentApps = []; recentSites = []; sampler.reset(); sinceSample = 0
         focus(false)
+    }
+
+    /// Closes the current pause: adds it to the session's break total and logs its length.
+    private func finishBreak() {
+        breakTotal += breakElapsed
+        log("resume", "after \(fmtMin(breakElapsed))")
+        pausedAt = nil; breakElapsed = 0; breakLength = 0
     }
 
     private func runInterval(_ seconds: TimeInterval) {
@@ -165,6 +193,17 @@ final class Store: ObservableObject {
         let now = Date()
         let dt = min(now.timeIntervalSince(lastTick), 2)   // cap: time asleep doesn't count
         lastTick = now
+
+        // Paused → run the break timer; tell once when it's over (resuming stays manual)
+        if phase == .paused, let pausedAt {
+            breakElapsed = now.timeIntervalSince(pausedAt)
+            if breakOver, !breakAlerted {
+                breakAlerted = true
+                log("break_over")
+                onAlert?()
+            }
+            return
+        }
         guard phase == .running, let endsAt else { return }
 
         worked += dt
@@ -249,9 +288,9 @@ final class Store: ObservableObject {
     }
 
     /// Appends one JSON line per event. App/website usage is never logged.
-    private func log(_ kind: String, _ text: String = "") {
+    private func log(_ kind: String, _ text: String = "", worked: TimeInterval? = nil) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        guard var line = try? enc.encode(Event(at: Date(), kind: kind, text: text)) else { return }
+        guard var line = try? enc.encode(Event(at: Date(), kind: kind, text: text, worked: worked)) else { return }
         line.append(0x0A)
         if let h = try? FileHandle(forWritingTo: eventsURL) {
             h.seekToEndOfFile(); h.write(line); try? h.close()
