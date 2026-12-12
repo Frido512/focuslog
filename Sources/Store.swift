@@ -7,25 +7,34 @@ struct Todo: Codable, Identifiable {
     var title: String
     var done = false
     var doneAt: Date? = nil
-    var parentID: UUID? = nil   // set for subtasks; missing in older files → top-level
+    var parentID: UUID? = nil    // set for subtasks; missing in older files → top-level
+    var notionID: String? = nil  // set for tasks imported from Notion
 }
 
 /// A todo as shown in the list: tree order, with its nesting depth.
 struct TodoRow: Identifiable { let todo: Todo; let depth: Int; var id: UUID { todo.id } }
 
 /// One line in events.jsonl — the raw log every later layer (stats, sync) builds on.
-/// `worked` (seconds) is set on "end" events; older logs don't have it.
-struct Event: Codable { let at: Date; let kind: String; let text: String; var worked: TimeInterval? = nil }
+/// `worked` (seconds): session total on "end", interval time on "checkin", extra review time on "review".
+/// `tasks`: titles checked during the interval, on "checkin". Older logs have neither.
+struct Event: Codable {
+    let at: Date
+    let kind: String
+    let text: String
+    var worked: TimeInterval? = nil
+    var tasks: [String]? = nil
+}
 
-/// One row of the check-in activity report.
+/// One row of an activity report (apps or websites). Never written to disk.
 struct Usage: Identifiable { let name: String; let secs: TimeInterval; var id: String { name } }
 
 func fmtHM(_ s: TimeInterval) -> String { let m = Int(s) / 60; return String(format: "%d:%02d", m / 60, m % 60) }
+func fmtMS(_ s: TimeInterval) -> String { let x = Int(s); return String(format: "%d:%02d", x / 60, x % 60) }
 func fmtMin(_ s: TimeInterval) -> String { s < 60 ? "<1m" : "\(Int(s / 60))m" }
 
 @MainActor
 final class Store: ObservableObject {
-    // Persistent settings
+    // MARK: Persistent settings
     @Published var todos: [Todo] = [] { didSet { saveTodos() } }
     @Published var minutes = UserDefaults.standard.object(forKey: "minutes") as? Int ?? 15 {
         didSet { UserDefaults.standard.set(minutes, forKey: "minutes") }
@@ -43,27 +52,39 @@ final class Store: ObservableObject {
         didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") }
     }
 
-    // Session state
+    // MARK: Session state
     @Published private(set) var phase = Phase.idle
     @Published private(set) var remaining: TimeInterval = 0      // current interval
-    @Published private(set) var worked: TimeInterval = 0         // active time: only while running
+    @Published private(set) var worked: TimeInterval = 0         // committed active time
     @Published private(set) var target: TimeInterval = 0         // 0 = no target this session
     @Published private(set) var planned = Set<UUID>()            // open leaf tasks at start = the plan
-    @Published private(set) var recentApps: [Usage] = []         // last interval; cleared after the report
+    @Published private(set) var recentApps: [Usage] = []         // check-in part 2: deleted after answering
     @Published private(set) var recentSites: [Usage] = []
     @Published private(set) var breakElapsed: TimeInterval = 0   // current pause
     @Published private(set) var breakLength: TimeInterval = 0    // fixed when the pause starts; 0 = no timer
+    @Published private(set) var answerElapsed: TimeInterval = 0  // time the open check-in has been waiting
+    @Published var countAnswer = true                            // add that time to worked (per check-in)
     @Published var note = ""
     @Published var newTodo = ""
     @Published var addingUnder: UUID?                            // task showing the inline subtask field
     @Published var newSubtask = ""
-    @Published var focusRequest = 0                             // bumped by the hotkey
+    @Published var focusRequest = 0                              // bumped by the hotkey
+
+    // MARK: End-of-session review
+    @Published private(set) var review: SessionReview?           // shown after End until dismissed
+    @Published private(set) var reviewElapsed: TimeInterval = 0  // time the review has been open
+    @Published var countReview = true                            // add that time to the session's worked time
+
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
-    @Published var review: SessionReview?                        // shown after End until dismissed
     var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
+    var onShowSettings: (() -> Void)?                            // AppDelegate opens the settings window
 
     private let sampler = UsageSampler()
+    private var sessionApps: [String: TimeInterval] = [:]        // review part 2: whole session, memory only
+    private var sessionSites: [String: TimeInterval] = [:]
     private var sessionStart: Date?
+    private var intervalStart = Date()
+    private var workedAtIntervalStart: TimeInterval = 0
     private var endsAt: Date?
     private var ticker: Timer?
     private var lastTick = Date()
@@ -72,7 +93,7 @@ final class Store: ObservableObject {
     private var pausedAt: Date?
     private var breakAlerted = false
     private var breakTotal: TimeInterval = 0
-    private var sessionNotes: [Session.Note] = []                 // for the end-of-session review
+    private var sessionNotes: [Session.Note] = []
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FocusLog")
     private var todosURL: URL { dir.appendingPathComponent("todos.json") }
@@ -102,11 +123,20 @@ final class Store: ObservableObject {
         guard let sessionStart else { return [] }
         return todos.filter { !planned.contains($0.id) && isLeaf($0.id) && ($0.doneAt ?? .distantPast) > sessionStart }
     }
+    /// Tasks checked since the current interval started (check-in part 1).
+    var doneThisInterval: [String] {
+        todos.filter { ($0.doneAt ?? .distantPast) >= intervalStart }.map(\.title)
+    }
     private func isLeaf(_ id: UUID) -> Bool { !todos.contains { $0.parentID == id } }
     private func descendants(of id: UUID) -> [UUID] {
         todos.filter { $0.parentID == id }.flatMap { [$0.id] + descendants(of: $0.id) }
     }
-    var targetReached: Bool { target > 0 && worked >= target }
+
+    /// Worked time as shown: committed time plus the open check-in's answering time, if it counts.
+    var shownWorked: TimeInterval { worked + (phase == .checkIn && countAnswer ? answerElapsed : 0) }
+    /// Active time in the current interval, including answering time if it counts.
+    var intervalWorked: TimeInterval { shownWorked - workedAtIntervalStart }
+    var targetReached: Bool { target > 0 && shownWorked >= target }
     var breakOver: Bool { breakLength > 0 && breakElapsed >= breakLength }
     /// Break countdown, "+mm:ss" once over; counts up when there is no break timer.
     var breakClock: String {
@@ -121,22 +151,18 @@ final class Store: ObservableObject {
 
     // MARK: Session control
     func start() {
+        finishReview()
         sessionStart = Date()
         worked = 0
         target = targetOn ? TimeInterval(targetMinutes * 60) : 0
         targetAlerted = false
         breakTotal = 0
         sessionNotes = []
-        review = nil
+        sessionApps = [:]; sessionSites = [:]
         planned = Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id))
         log("start", todos.filter { planned.contains($0.id) }.map(\.title).joined(separator: " | "))
-        // One 1-second ticker for the whole session; each tick decides what to count by phase
-        lastTick = Date()
-        ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        runInterval(TimeInterval(minutes * 60))
+        startTicker()
+        runInterval(TimeInterval(minutes * 60), fresh: true)
         focus(true)
     }
 
@@ -153,41 +179,70 @@ final class Store: ObservableObject {
     func resume() {
         guard phase == .paused else { return }
         finishBreak()
-        runInterval(remaining)
+        runInterval(remaining, fresh: false)
         focus(true)
     }
 
     func submitCheckIn() {
-        log("checkin", note)
-        if !note.isEmpty { sessionNotes.append(Session.Note(at: Date(), text: note)) }
-        note = ""
-        recentApps = []; recentSites = []          // activity report is discarded once you've answered
-        runInterval(TimeInterval(minutes * 60))
+        guard phase == .checkIn else { return }
+        commitCheckIn()
+        runInterval(TimeInterval(minutes * 60), fresh: true)
     }
 
     func extendTarget() {
         target += 15 * 60
-        targetAlerted = worked >= target
+        targetAlerted = shownWorked >= target
         log("target_extend", "now \(fmtHM(target))")
     }
 
     func end() {
-        ticker?.invalidate(); ticker = nil
-        if phase == .paused { finishBreak() }
-        if !note.isEmpty {
-            log("checkin", note); sessionNotes.append(Session.Note(at: Date(), text: note)); note = ""
+        guard phase != .idle else { return }
+        switch phase {
+        case .paused:  finishBreak()
+        case .checkIn: commitCheckIn()
+        default:       sampleNow()
         }
+        mergeIntervalUsage()
+        let now = Date()
         review = SessionReview(
-            start: sessionStart ?? Date(), end: Date(), worked: worked, breaks: breakTotal, target: target,
+            start: sessionStart ?? now, end: now, worked: worked, breaks: breakTotal, target: target,
             plannedDone: plannedDone, plannedTotal: planned.count,
             openPlanned: todos.filter { planned.contains($0.id) && !$0.done }.map(\.title),
             unplannedDone: unplannedDoneTodos.map(\.title),
-            notes: sessionNotes)
+            notes: sessionNotes,
+            apps: top(sessionApps), sites: top(sessionSites))
         log("end", "worked \(fmtHM(worked)), breaks \(fmtHM(breakTotal)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned",
             worked: worked)
         phase = .idle; planned = []; sessionStart = nil; worked = 0; target = 0
-        recentApps = []; recentSites = []; sampler.reset(); sinceSample = 0
+        recentApps = []; recentSites = []; sessionApps = [:]; sessionSites = [:]
+        reviewElapsed = 0; countReview = true   // ticker keeps running to time the review
         focus(false)
+    }
+
+    /// Closes the review: logs its open time if it counts as work (History adds it to the session).
+    func finishReview() {
+        guard review != nil else { return }
+        if countReview, reviewElapsed >= 1 {
+            log("review", "review time added", worked: reviewElapsed)
+        }
+        review = nil   // part 2 (apps, websites) is gone with it
+        reviewElapsed = 0
+        if phase == .idle { ticker?.invalidate(); ticker = nil }
+    }
+
+    // MARK: Internals
+    /// Saves check-in part 1 (note, tasks, interval time) and deletes part 2 (apps, websites).
+    private func commitCheckIn() {
+        if countAnswer { worked += answerElapsed }
+        let tasks = doneThisInterval
+        let secs = worked - workedAtIntervalStart
+        log("checkin", note, worked: secs, tasks: tasks)
+        if !note.isEmpty || !tasks.isEmpty {
+            sessionNotes.append(Session.Note(at: Date(), text: note, worked: secs, tasks: tasks))
+        }
+        note = ""
+        recentApps = []; recentSites = []
+        answerElapsed = 0; countAnswer = true
     }
 
     /// Closes the current pause: adds it to the session's break total and logs its length.
@@ -197,10 +252,21 @@ final class Store: ObservableObject {
         pausedAt = nil; breakElapsed = 0; breakLength = 0
     }
 
-    private func runInterval(_ seconds: TimeInterval) {
+    /// `fresh` starts a new interval (resets per-interval bookkeeping); false continues after a pause.
+    private func runInterval(_ seconds: TimeInterval, fresh: Bool) {
+        if fresh { intervalStart = Date(); workedAtIntervalStart = worked }
         phase = .running
         remaining = seconds
         endsAt = Date().addingTimeInterval(seconds)
+    }
+
+    /// One 1-second ticker from Start until the review is closed; each tick acts by phase.
+    private func startTicker() {
+        lastTick = Date()
+        ticker?.invalidate()
+        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
     }
 
     private func tick() {
@@ -208,38 +274,56 @@ final class Store: ObservableObject {
         let dt = min(now.timeIntervalSince(lastTick), 2)   // cap: time asleep doesn't count
         lastTick = now
 
-        // Paused → run the break timer; tell once when it's over (resuming stays manual)
-        if phase == .paused, let pausedAt {
-            breakElapsed = now.timeIntervalSince(pausedAt)
-            if breakOver, !breakAlerted {
-                breakAlerted = true
-                log("break_over")
-                onAlert?()
-            }
+        switch phase {
+        case .idle:
+            if review != nil { reviewElapsed += dt }
             return
+        case .paused:
+            // Break timer; tell once when it's over (resuming stays manual)
+            if let pausedAt { breakElapsed = now.timeIntervalSince(pausedAt) }
+            if breakOver, !breakAlerted { breakAlerted = true; log("break_over"); onAlert?() }
+            return
+        case .checkIn:
+            answerElapsed += dt
+            checkTarget()
+            return
+        case .running:
+            break
         }
-        guard phase == .running, let endsAt else { return }
+        guard let endsAt else { return }
 
         worked += dt
         sinceSample += dt
-        if sinceSample >= 5 { sampler.sample(sinceSample); sinceSample = 0 }
-
-        if target > 0, !targetAlerted, worked >= target {   // tell once; keeps running until End
-            targetAlerted = true
-            log("target_reached")
-            onAlert?()
-        }
+        if sinceSample >= 5 { sampleNow() }
+        checkTarget()
 
         remaining = max(0, endsAt.timeIntervalSinceNow)
         guard remaining == 0 else { return }
 
         // Interval over → freeze the activity report and ask for the check-in
-        sampler.sample(sinceSample); sinceSample = 0
+        sampleNow()
         recentApps = top(sampler.apps); recentSites = top(sampler.sites)
-        sampler.reset()
+        mergeIntervalUsage()
         phase = .checkIn
+        answerElapsed = 0; countAnswer = true
         log("checkin_due")
         onAlert?()
+    }
+
+    private func checkTarget() {   // tell once; the session keeps running until End
+        guard target > 0, !targetAlerted, shownWorked >= target else { return }
+        targetAlerted = true
+        log("target_reached")
+        onAlert?()
+    }
+
+    private func sampleNow() { sampler.sample(sinceSample); sinceSample = 0 }
+
+    /// Adds the interval's usage to the session totals (for the review) and clears the sampler.
+    private func mergeIntervalUsage() {
+        sessionApps.merge(sampler.apps, uniquingKeysWith: +)
+        sessionSites.merge(sampler.sites, uniquingKeysWith: +)
+        sampler.reset()
     }
 
     private func top(_ d: [String: TimeInterval]) -> [Usage] {
@@ -286,6 +370,27 @@ final class Store: ObservableObject {
         todos.removeAll { gone.contains($0.id) }
     }
 
+    /// Mirrors Notion (read-only): updates titles and nesting, adds new tasks, drops tasks gone from Notion.
+    /// A task checked in FocusLog stays checked; a task checked in Notion gets checked here.
+    /// Tasks already done in Notion that aren't in FocusLog are not imported. FocusLog-only tasks are kept.
+    func applyNotion(_ items: [NotionItem]) {
+        var existing = Dictionary(todos.compactMap { t in t.notionID.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
+        var mirrored: [Todo] = []
+        func add(_ items: [NotionItem], parent: UUID?) {
+            for it in items {
+                guard existing[it.id] != nil || !it.allChecked else { continue }
+                var t = existing.removeValue(forKey: it.id) ?? Todo(title: it.title, notionID: it.id)
+                t.title = it.title
+                t.parentID = parent
+                if it.checked && !t.done { t.done = true; t.doneAt = Date() }
+                mirrored.append(t)
+                add(it.children, parent: t.id)
+            }
+        }
+        add(items, parent: nil)
+        todos = mirrored + todos.filter { $0.notionID == nil }
+    }
+
     // MARK: Side effects
     /// Runs the Shortcuts "FocusLog On" / "FocusLog Off" (apps can't set macOS Focus directly).
     private func focus(_ on: Bool) {
@@ -302,9 +407,10 @@ final class Store: ObservableObject {
     }
 
     /// Appends one JSON line per event. App/website usage is never logged.
-    private func log(_ kind: String, _ text: String = "", worked: TimeInterval? = nil) {
+    private func log(_ kind: String, _ text: String = "", worked: TimeInterval? = nil, tasks: [String]? = nil) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        guard var line = try? enc.encode(Event(at: Date(), kind: kind, text: text, worked: worked)) else { return }
+        let event = Event(at: Date(), kind: kind, text: text, worked: worked, tasks: tasks)
+        guard var line = try? enc.encode(event) else { return }
         line.append(0x0A)
         if let h = try? FileHandle(forWritingTo: eventsURL) {
             h.seekToEndOfFile(); h.write(line); try? h.close()

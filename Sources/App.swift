@@ -17,9 +17,12 @@ enum FocusLogApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store: Store
+    let notion = NotionSync()
     private var statusItem: NSStatusItem!
     private var panel: NSPanel!
     private var historyWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var syncTimer: Timer?
     private var hotKey: HotKey?
     private var bag = Set<AnyCancellable>()
 
@@ -35,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTitle()
 
         // Floating panel hosting the SwiftUI view; resizes to fit its content
-        let host = NSHostingController(rootView: ContentView(s: store))
+        let host = NSHostingController(rootView: ContentView(s: store, notion: notion))
         host.sizingOptions = .preferredContentSize
         panel = NSPanel(contentViewController: host)
         panel.title = "FocusLog"
@@ -47,6 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Interval over, target reached or break over → bring the panel up
         store.onAlert = { [weak self] in self?.showPanel() }
         store.onShowHistory = { [weak self] in self?.showHistory() }
+        store.onShowSettings = { [weak self] in self?.showSettings() }
+
+        // Notion (read-only): sync at launch, whenever a session ends, and every 30 minutes
+        store.$phase.removeDuplicates().dropFirst().filter { $0 == .idle }
+            .sink { [weak self] _ in self?.syncNotion() }.store(in: &bag)
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.syncNotion() }
+        }
+        syncNotion()
 
         // ⌃⌥T from any app → panel with the "new task" field focused
         hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
@@ -62,8 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .idle:    statusItem.button?.title = "◯"
         case .running: statusItem.button?.title = "● \(store.clock)"
         case .paused:  statusItem.button?.title = "❚❚ \(store.breakClock)"   // break timer
-        case .checkIn: statusItem.button?.title = "✎ check in"
+        case .checkIn: statusItem.button?.title = "✎ \(fmtMS(store.answerElapsed))"   // answering time
         }
+    }
+
+    /// Logs a review that is still open, so its time isn't lost on quit.
+    func applicationWillTerminate(_ notification: Notification) { store.finishReview() }
+
+    private func syncNotion() {
+        Task { await notion.sync(store) }
     }
 
     private func showPanel() {
@@ -81,6 +100,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.isReleasedWhenClosed = false
         w.center()
         historyWindow = w
+        panel.orderOut(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    private func showSettings() {
+        settingsWindow?.close()
+        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(sync: notion, store: store)))
+        w.title = "FocusLog Settings"
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        w.center()
+        settingsWindow = w
         panel.orderOut(nil)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)

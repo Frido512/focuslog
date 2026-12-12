@@ -2,7 +2,14 @@ import SwiftUI
 
 /// A past session rebuilt from events.jsonl: start → check-in notes → end.
 struct Session: Identifiable {
-    struct Note: Identifiable { let id = UUID(); let at: Date; let text: String }
+    /// A check-in: note, interval time and tasks checked in that interval (the latter two missing in older logs).
+    struct Note: Identifiable {
+        let id = UUID()
+        let at: Date
+        let text: String
+        var worked: TimeInterval? = nil
+        var tasks: [String] = []
+    }
 
     let id = UUID()
     let start: Date
@@ -10,6 +17,8 @@ struct Session: Identifiable {
     var end: Date?
     var summary: String?      // "worked 1:12, breaks 0:10, planned 2/5 done, +1 unplanned"
     var worked: TimeInterval? // nil while running or when no end was recorded
+    var reviewTime: TimeInterval = 0   // review time counted as work, added after End
+    var totalWorked: TimeInterval? { worked.map { $0 + reviewTime } }
     var notes: [Note] = []
 
     /// Reads the event log; skips unreadable lines. Newest session first.
@@ -22,8 +31,13 @@ struct Session: Identifiable {
             switch e.kind {
             case "start":
                 out.append(Session(start: e.at, plan: e.text))
-            case "checkin" where !e.text.isEmpty:
-                if let i = out.indices.last { out[i].notes.append(Note(at: e.at, text: e.text)) }
+            case "checkin":
+                let tasks = e.tasks ?? []
+                if let i = out.indices.last, !e.text.isEmpty || !tasks.isEmpty {
+                    out[i].notes.append(Note(at: e.at, text: e.text, worked: e.worked, tasks: tasks))
+                }
+            case "review":
+                if let i = out.indices.last, out[i].end != nil { out[i].reviewTime += e.worked ?? 0 }
             case "end":
                 if let i = out.indices.last, out[i].end == nil {
                     out[i].end = e.at; out[i].summary = e.text
@@ -49,7 +63,7 @@ struct WeekGroup: Identifiable {
     let start: Date
     let sessions: [Session]
     var id: Date { start }
-    var worked: TimeInterval { sessions.compactMap(\.worked).reduce(0, +) }
+    var worked: TimeInterval { sessions.compactMap(\.totalWorked).reduce(0, +) }
 }
 
 struct HistoryView: View {
@@ -85,7 +99,7 @@ struct HistoryView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 260)
                 Spacer()
-                Text("\(fmtHM(shown.compactMap(\.worked).reduce(0, +))) worked")   // total for the period
+                Text("\(fmtHM(shown.compactMap(\.totalWorked).reduce(0, +))) worked")   // total for the period
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Button("Reload") { sessions = Session.load(from: url) }
             }
@@ -120,7 +134,10 @@ struct SessionRow: View {
             Text(s.start.formatted(date: .abbreviated, time: .shortened)
                  + (s.end.map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? " · no end recorded"))
                 .font(.headline)
-            if let summary = s.summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+            if let summary = s.summary {
+                Text(summary + (s.reviewTime > 0 ? ", review +\(fmtMS(s.reviewTime))" : ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !s.plan.isEmpty { Text("Plan: " + s.plan).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             ForEach(s.notes) { NoteRow(n: $0) }
         }
@@ -128,15 +145,22 @@ struct SessionRow: View {
     }
 }
 
-/// "09:45  note text" — used in history and in the session review.
+/// "09:45  note text / 14m · ✓ task" — used in history and in the session review.
 struct NoteRow: View {
     let n: Session.Note
+
+    private var details: String {
+        ((n.worked.map { [fmtMin($0)] } ?? []) + n.tasks.map { "✓ " + $0 }).joined(separator: " · ")
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(n.at.formatted(date: .omitted, time: .shortened))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Text(n.text)
+            VStack(alignment: .leading, spacing: 2) {
+                if !n.text.isEmpty { Text(n.text) }
+                if !details.isEmpty { Text(details).font(.caption).foregroundStyle(.secondary) }
+            }
         }
     }
 }

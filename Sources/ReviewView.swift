@@ -12,29 +12,54 @@ struct SessionReview {
     let openPlanned: [String]         // planned tasks still unchecked
     let unplannedDone: [String]       // tasks finished that weren't in the plan
     let notes: [Session.Note]
+    let apps: [Usage]                 // part 2: whole session, deleted with the review
+    let sites: [Usage]
 }
 
-/// Summary shown in the panel after End, until dismissed or the next session starts.
+/// Shown in the panel after End until Done (or the next Start).
+/// Part 1 is what history keeps; part 2 (apps, websites) exists only here.
 struct ReviewView: View {
+    @ObservedObject var s: Store
     let r: SessionReview
-    let dismiss: () -> Void
+
+    /// Session time plus the time this review has been open, if that counts as work.
+    private var worked: TimeInterval { r.worked + (s.countReview ? s.reviewElapsed : 0) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Session review").font(.headline)
                 Spacer()
-                Button("Dismiss", action: dismiss).font(.caption)
+                Text(fmtMS(s.reviewElapsed)).monospacedDigit().foregroundStyle(.secondary)
+                    .help("Time since the review opened")
+                Button("Done") { s.finishReview() }
             }
-            Text("\(r.start.formatted(date: .omitted, time: .shortened)) – \(r.end.formatted(date: .omitted, time: .shortened))"
-                 + " · worked \(fmtHM(r.worked))" + (r.target > 0 ? " of \(fmtHM(r.target))" : "")
-                 + " · breaks \(fmtHM(r.breaks))")
-            Text("Plan: \(r.plannedDone)/\(r.plannedTotal) done")
-            if !r.openPlanned.isEmpty { list("Still open", r.openPlanned) }
-            if !r.unplannedDone.isEmpty { list("Done, not planned", r.unplannedDone) }
-            if !r.notes.isEmpty {
-                Text("Check-ins").font(.caption).foregroundStyle(.secondary)
-                ForEach(r.notes) { NoteRow(n: $0) }
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(r.start.formatted(date: .omitted, time: .shortened)) – \(r.end.formatted(date: .omitted, time: .shortened))"
+                         + " · worked \(fmtHM(worked))" + (r.target > 0 ? " of \(fmtHM(r.target))" : "")
+                         + " · breaks \(fmtHM(r.breaks))")
+                    Text("Plan: \(r.plannedDone)/\(r.plannedTotal) done")
+                    if !r.openPlanned.isEmpty { list("Still open", r.openPlanned) }
+                    if !r.unplannedDone.isEmpty { list("Done, not planned", r.unplannedDone) }
+                    if !r.notes.isEmpty {
+                        Text("Check-ins").font(.caption).foregroundStyle(.secondary)
+                        ForEach(r.notes) { NoteRow(n: $0) }
+                    }
+                    Toggle("Count review time as work", isOn: $s.countReview)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: { Text("Saved to history") }
+
+            if !r.apps.isEmpty || !r.sites.isEmpty {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !r.apps.isEmpty { UsageList(title: "Apps", items: r.apps) }
+                        if !r.sites.isEmpty { UsageList(title: "Websites", items: r.sites) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: { Text("Deleted when you click Done") }
             }
         }
         .font(.callout)

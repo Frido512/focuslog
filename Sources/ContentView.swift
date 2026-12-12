@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var s: Store
+    @ObservedObject var notion: NotionSync
     enum Field { case note, add, sub }
     @FocusState private var field: Field?
 
@@ -25,8 +26,8 @@ struct ContentView: View {
             } else {
                 HStack {
                     Text(s.target > 0
-                         ? "Worked \(fmtHM(s.worked)) / \(fmtHM(s.target))" + (s.targetReached ? " · target reached" : "")
-                         : "Worked \(fmtHM(s.worked))")
+                         ? "Worked \(fmtHM(s.shownWorked)) / \(fmtHM(s.target))" + (s.targetReached ? " · target reached" : "")
+                         : "Worked \(fmtHM(s.shownWorked))")
                     Spacer()
                     if s.target > 0 { Button("+15 min") { s.extendTarget() } }
                 }
@@ -48,7 +49,7 @@ struct ContentView: View {
             // Review of the session that just ended
             if s.phase == .idle, let r = s.review {
                 Divider()
-                ReviewView(r: r) { s.review = nil }
+                ReviewView(s: s, r: r)
             }
 
             // Break timer: shown while paused; its length is set before pausing (applies to the next pause)
@@ -63,14 +64,34 @@ struct ContentView: View {
                     .font(.callout)
             }
 
-            // Check-in: activity report of the last interval, then your note
+            // Check-in: part 1 is saved to history, part 2 (apps, websites) is deleted when you continue
             if s.phase == .checkIn {
-                Text("What did you do in the last \(s.minutes) min?").font(.headline)
-                if !s.recentApps.isEmpty { UsageList(title: "Apps", items: s.recentApps) }
-                if !s.recentSites.isEmpty { UsageList(title: "Websites", items: s.recentSites) }
-                TextField("Short note — Enter to continue", text: $s.note)
-                    .focused($field, equals: .note)
-                    .onSubmit { s.submitCheckIn() }
+                HStack {
+                    Text("What did you do in the last \(s.minutes) min?").font(.headline)
+                    Spacer()
+                    Text(fmtMS(s.answerElapsed)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        .help("Time since this check-in opened")
+                }
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Worked this interval: \(fmtMin(s.intervalWorked))")
+                        ForEach(Array(s.doneThisInterval.enumerated()), id: \.offset) { Text("✓ " + $0.element) }
+                        TextField("Short note — Enter to continue", text: $s.note)
+                            .focused($field, equals: .note)
+                            .onSubmit { s.submitCheckIn() }
+                        Toggle("Count answering time as work", isOn: $s.countAnswer)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: { Text("Saved to history") }
+                if !s.recentApps.isEmpty || !s.recentSites.isEmpty {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !s.recentApps.isEmpty { UsageList(title: "Apps", items: s.recentApps) }
+                            if !s.recentSites.isEmpty { UsageList(title: "Websites", items: s.recentSites) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: { Text("Deleted when you continue") }
+                }
             }
 
             Divider()
@@ -112,6 +133,12 @@ struct ContentView: View {
             HStack {
                 Button("Clear done") { s.clearDone() }
                 Button("History") { s.onShowHistory?() }
+                Button("Settings") { s.onShowSettings?() }
+                if notion.configured && s.phase == .idle {
+                    Button(notion.busy ? "Syncing…" : "Sync") { Task { await notion.sync(s) } }
+                        .disabled(notion.busy)
+                        .help(notion.status)
+                }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }

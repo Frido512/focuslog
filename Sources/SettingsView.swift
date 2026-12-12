@@ -1,0 +1,44 @@
+import SwiftUI
+
+/// Notion connection: token (stored in the Keychain), page/database links, toggle choice.
+struct SettingsView: View {
+    @ObservedObject var sync: NotionSync
+    let store: Store
+    @State private var token = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Notion (read-only)").font(.headline)
+
+            HStack {
+                SecureField(sync.hasToken ? "Token saved; paste a new one to replace it" : "Integration token", text: $token)
+                Button("Save") { sync.saveToken(token); token = "" }.disabled(token.isEmpty)
+            }
+
+            Text("Pages or databases, one link per line").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $sync.sources)
+                .font(.callout)
+                .frame(height: 70)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.3)))
+
+            Picker("On pages with toggles, read", selection: $sync.pick) {
+                ForEach(WeekPick.allCases) { Text($0.rawValue).tag($0) }
+            }
+
+            HStack {
+                Button("Sync now") { Task { await sync.sync(store) } }.disabled(!sync.configured || sync.busy)
+                Text(sync.busy ? "Syncing…" : sync.status).font(.caption).foregroundStyle(.secondary)
+            }
+
+            Text("""
+                 Setup: on notion.so/profile/integrations create an internal integration and copy its secret. \
+                 Then open each page or database in Notion → ••• → Connections → add the integration. \
+                 FocusLog only reads; it syncs at launch, after each session and every 30 minutes.
+                 """)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding()
+        .frame(width: 460)
+    }
+}

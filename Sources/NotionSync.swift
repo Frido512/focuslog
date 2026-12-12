@@ -1,0 +1,222 @@
+import Foundation
+import Security
+
+/// A to-do read from Notion; nested to-dos become children (subtasks).
+struct NotionItem {
+    let id: String
+    let title: String
+    let checked: Bool
+    var children: [NotionItem] = []
+    var allChecked: Bool { checked && children.allSatisfy(\.allChecked) }
+}
+
+/// Which part of a page to read when the page groups to-dos in toggles (e.g. one toggle per week).
+enum WeekPick: String, CaseIterable, Identifiable {
+    case last = "Last toggle", first = "First toggle", all = "Whole page"
+    var id: String { rawValue }
+}
+
+/// The Notion integration token, kept in the macOS Keychain (never in files or UserDefaults).
+enum Keychain {
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "FocusLog",
+         kSecAttrAccount as String: "notion-token"]
+    }
+
+    static var token: String? {
+        get {
+            var q = query
+            q[kSecReturnData as String] = true
+            var out: AnyObject?
+            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+            return String(data: d, encoding: .utf8)
+        }
+        set {
+            SecItemDelete(query as CFDictionary)
+            guard let v = newValue, !v.isEmpty else { return }
+            var q = query
+            q[kSecValueData as String] = Data(v.utf8)
+            SecItemAdd(q as CFDictionary, nil)
+        }
+    }
+}
+
+/// Read-only Notion API client: reads to-dos from pages and rows from databases.
+struct NotionClient {
+    struct APIError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    let token: String
+
+    /// Reads every source (page or database link/ID), in order. Databases are detected automatically.
+    func fetch(sources: [String], pick: WeekPick) async throws -> [NotionItem] {
+        var all: [NotionItem] = []
+        for source in sources {
+            guard let id = Self.id(from: source) else { throw APIError(message: "Not a Notion link: \(source)") }
+            if let db = try? await request("databases/\(id)"), db["object"] as? String == "database" {
+                all += try await queryDatabase(id)
+            } else {
+                all += try await readPage(id, pick: pick)
+            }
+        }
+        return all
+    }
+
+    /// The 32-hex-digit ID at the end of a Notion link (or a bare ID, with or without dashes).
+    static func id(from link: String) -> String? {
+        let path = link.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? link
+        let hex = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased().filter { $0 != "-" }
+        let last = String(hex.suffix(32))
+        return last.count == 32 && last.allSatisfy(\.isHexDigit) ? last : nil
+    }
+
+    // MARK: Pages
+    private func readPage(_ id: String, pick: WeekPick) async throws -> [NotionItem] {
+        let top = try await children(of: id)
+        let sections = top.filter(Self.isSection)
+        guard pick != .all, let section = pick == .last ? sections.last : sections.first,
+              let sectionID = section["id"] as? String else {
+            return try await todos(in: top)
+        }
+        return try await todos(in: children(of: sectionID))
+    }
+
+    /// Toggles and toggleable headings group to-dos (e.g. one per week).
+    private static func isSection(_ block: [String: Any]) -> Bool {
+        guard let type = block["type"] as? String else { return false }
+        if type == "toggle" { return true }
+        return type.hasPrefix("heading_") && ((block[type] as? [String: Any])?["is_toggleable"] as? Bool ?? false)
+    }
+
+    /// To-dos among `blocks`, nested to-dos as children. Looks inside other containers
+    /// (toggles, columns, callouts…) but not into sub-pages or databases.
+    private func todos(in blocks: [[String: Any]]) async throws -> [NotionItem] {
+        var out: [NotionItem] = []
+        for b in blocks {
+            guard let type = b["type"] as? String, let id = b["id"] as? String else { continue }
+            let hasChildren = b["has_children"] as? Bool ?? false
+            if type == "to_do", let body = b["to_do"] as? [String: Any] {
+                let title = Self.text(body["rich_text"])
+                var item = NotionItem(id: id, title: title.isEmpty ? "Untitled" : title,
+                                      checked: body["checked"] as? Bool ?? false)
+                if hasChildren { item.children = try await todos(in: children(of: id)) }
+                if !title.isEmpty || !item.children.isEmpty { out.append(item) }
+            } else if hasChildren, type != "child_page", type != "child_database" {
+                out += try await todos(in: children(of: id))
+            }
+        }
+        return out
+    }
+
+    private func children(of id: String) async throws -> [[String: Any]] {
+        var out: [[String: Any]] = []
+        var cursor: String?
+        repeat {
+            let json = try await request("blocks/\(id)/children?page_size=100" + (cursor.map { "&start_cursor=\($0)" } ?? ""))
+            out += json["results"] as? [[String: Any]] ?? []
+            cursor = json["has_more"] as? Bool == true ? json["next_cursor"] as? String : nil
+        } while cursor != nil
+        return out
+    }
+
+    // MARK: Databases
+    /// Each row is a task: its title property is the name, its checkbox property is done
+    /// (with several checkboxes, the first by name).
+    private func queryDatabase(_ id: String) async throws -> [NotionItem] {
+        var out: [NotionItem] = []
+        var cursor: String?
+        repeat {
+            var body: [String: Any] = ["page_size": 100]
+            if let cursor { body["start_cursor"] = cursor }
+            let json = try await request("databases/\(id)/query", body: body)
+            for row in json["results"] as? [[String: Any]] ?? [] {
+                guard let rowID = row["id"] as? String,
+                      let props = row["properties"] as? [String: [String: Any]] else { continue }
+                let sorted = props.sorted { $0.key < $1.key }.map(\.value)
+                let title = sorted.first { $0["type"] as? String == "title" }.map { Self.text($0["title"]) } ?? ""
+                let checked = sorted.first { $0["type"] as? String == "checkbox" }?["checkbox"] as? Bool ?? false
+                if !title.isEmpty { out.append(NotionItem(id: rowID, title: title, checked: checked)) }
+            }
+            cursor = json["has_more"] as? Bool == true ? json["next_cursor"] as? String : nil
+        } while cursor != nil
+        return out
+    }
+
+    // MARK: HTTP
+    private func request(_ path: String, body: [String: Any]? = nil, retry: Bool = true) async throws -> [String: Any] {
+        guard let url = URL(string: "https://api.notion.com/v1/" + path) else { throw APIError(message: "Bad request") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
+        if let body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if status == 429, retry {   // rate limited: wait as told, then try once more
+            let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
+            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            return try await request(path, body: body, retry: false)
+        }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        switch status {
+        case 200: return json
+        case 401: throw APIError(message: "Notion rejected the token. Paste it again in Settings.")
+        case 404: throw APIError(message: "Notion can't see a page. Open it in Notion → ••• → Connections → add your integration.")
+        default:  throw APIError(message: json["message"] as? String ?? "Notion error \(status)")
+        }
+    }
+
+    private static func text(_ rich: Any?) -> String {
+        ((rich as? [[String: Any]]) ?? []).compactMap { $0["plain_text"] as? String }.joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Notion settings and sync state. Sync is read-only and runs only between sessions, so a plan never changes mid-session.
+@MainActor
+final class NotionSync: ObservableObject {
+    @Published var sources = UserDefaults.standard.string(forKey: "notionSources") ?? "" {
+        didSet { UserDefaults.standard.set(sources, forKey: "notionSources") }
+    }
+    @Published var pick = WeekPick(rawValue: UserDefaults.standard.string(forKey: "notionPick") ?? "") ?? .last {
+        didSet { UserDefaults.standard.set(pick.rawValue, forKey: "notionPick") }
+    }
+    @Published private(set) var hasToken = Keychain.token != nil
+    @Published private(set) var status = ""
+    @Published private(set) var busy = false
+
+    /// One link per line.
+    var links: [String] {
+        sources.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    var configured: Bool { hasToken && !links.isEmpty }
+
+    func saveToken(_ token: String) {
+        Keychain.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        hasToken = Keychain.token != nil
+    }
+
+    func sync(_ store: Store) async {
+        guard configured, !busy, let token = Keychain.token else { return }
+        guard store.phase == .idle else { status = "Syncs when the session ends."; return }
+        busy = true
+        defer { busy = false }
+        do {
+            let items = try await NotionClient(token: token).fetch(sources: links, pick: pick)
+            guard store.phase == .idle else { status = "Syncs when the session ends."; return }   // started meanwhile
+            store.applyNotion(items)
+            status = "Synced \(Self.count(items)) tasks at \(Date().formatted(date: .omitted, time: .shortened))"
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private static func count(_ items: [NotionItem]) -> Int { items.reduce(0) { $0 + 1 + count($1.children) } }
+}
