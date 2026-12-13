@@ -7,13 +7,13 @@ struct NotionItem {
     let title: String
     let checked: Bool
     var children: [NotionItem] = []
-    var section: String? = nil   // title of the toggle it sits in (e.g. "Week 50"), shown as a heading
+    var section: String? = nil   // toggles it sits in, e.g. "Uni › Week 50"; shown as a heading
     var allChecked: Bool { checked && children.allSatisfy(\.allChecked) }
 }
 
 /// Which part of a page to read when the page groups to-dos in toggles (e.g. one toggle per week).
 enum WeekPick: String, CaseIterable, Identifiable {
-    case last = "Last toggle", first = "First toggle", all = "Whole page"
+    case all = "Whole page", last = "Last toggle", first = "First toggle"
     var id: String { rawValue }
 }
 
@@ -77,39 +77,23 @@ struct NotionClient {
     // MARK: Pages
     private func readPage(_ id: String, pick: WeekPick) async throws -> [NotionItem] {
         let top = try await children(of: id)
-        let sections = top.filter(Self.isSection)
-        if pick != .all, let chosen = pick == .last ? sections.last : sections.first {
-            return try await section(chosen)
+        if pick != .all, let chosen = pick == .last ? top.last(where: Self.isSection) : top.first(where: Self.isSection) {
+            return try await collect([chosen], path: [])
         }
-        // Whole page (or no toggles): keep page order; to-dos inside a toggle carry its title
-        var out: [NotionItem] = []
-        for block in top {
-            if Self.isSection(block) { out += try await section(block) } else { out += try await todos(in: [block]) }
-        }
-        return out
+        return try await collect(top, path: [])
     }
 
-    /// The to-dos inside one toggle, tagged with the toggle's title.
-    private func section(_ block: [String: Any]) async throws -> [NotionItem] {
-        guard let id = block["id"] as? String, let type = block["type"] as? String else { return [] }
-        let title = Self.text((block[type] as? [String: Any])?["rich_text"])
-        return try await todos(in: children(of: id)).map { item in
-            var item = item
-            item.section = title.isEmpty ? nil : title
-            return item
-        }
-    }
-
-    /// Toggles and toggleable headings group to-dos (e.g. one per week).
+    /// Toggles and toggleable headings group to-dos (e.g. one per week, or one list of weeks per area).
     private static func isSection(_ block: [String: Any]) -> Bool {
         guard let type = block["type"] as? String else { return false }
         if type == "toggle" { return true }
         return type.hasPrefix("heading_") && ((block[type] as? [String: Any])?["is_toggleable"] as? Bool ?? false)
     }
 
-    /// To-dos among `blocks`, nested to-dos as children. Looks inside other containers
-    /// (toggles, columns, callouts…) but not into sub-pages or databases.
-    private func todos(in blocks: [[String: Any]]) async throws -> [NotionItem] {
+    /// To-dos among `blocks`, in page order; nested to-dos become children. Each to-do carries the titles of
+    /// the toggles it sits in, at any depth ("Uni › Week 50"). Looks inside other containers
+    /// (columns, callouts…) but not into sub-pages or databases.
+    private func collect(_ blocks: [[String: Any]], path: [String]) async throws -> [NotionItem] {
         var out: [NotionItem] = []
         for b in blocks {
             guard let type = b["type"] as? String, let id = b["id"] as? String else { continue }
@@ -117,11 +101,13 @@ struct NotionClient {
             if type == "to_do", let body = b["to_do"] as? [String: Any] {
                 let title = Self.text(body["rich_text"])
                 var item = NotionItem(id: id, title: title.isEmpty ? "Untitled" : title,
-                                      checked: body["checked"] as? Bool ?? false)
-                if hasChildren { item.children = try await todos(in: children(of: id)) }
+                                      checked: body["checked"] as? Bool ?? false,
+                                      section: path.isEmpty ? nil : path.joined(separator: " › "))
+                if hasChildren { item.children = try await collect(children(of: id), path: path) }
                 if !title.isEmpty || !item.children.isEmpty { out.append(item) }
             } else if hasChildren, type != "child_page", type != "child_database" {
-                out += try await todos(in: children(of: id))
+                let title = Self.isSection(b) ? Self.text((b[type] as? [String: Any])?["rich_text"]) : ""
+                out += try await collect(children(of: id), path: title.isEmpty ? path : path + [title])
             }
         }
         return out
@@ -201,7 +187,7 @@ final class NotionSync: ObservableObject {
     @Published var sources = UserDefaults.standard.string(forKey: "notionSources") ?? "" {
         didSet { UserDefaults.standard.set(sources, forKey: "notionSources") }
     }
-    @Published var pick = WeekPick(rawValue: UserDefaults.standard.string(forKey: "notionPick") ?? "") ?? .last {
+    @Published var pick = WeekPick(rawValue: UserDefaults.standard.string(forKey: "notionPick") ?? "") ?? .all {
         didSet { UserDefaults.standard.set(pick.rawValue, forKey: "notionPick") }
     }
     @Published private(set) var hasToken = Keychain.token != nil

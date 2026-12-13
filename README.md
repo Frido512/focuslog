@@ -56,8 +56,10 @@ check-in with its interval time and checked tasks. Only ended sessions count tow
 3. In FocusLog: Settings → paste the token (stored in the macOS Keychain) and the links, one per line.
 
 Pages: to-dos are imported, nested to-dos become subtasks. If the page groups to-dos in toggles (e.g. one per week),
-FocusLog reads only the last toggle by default (or the first, or the whole page). Toggle titles appear as headings
-above their tasks (never as tasks); turn them off in Settings. Databases: each row is a task, its
+FocusLog reads the whole page by default (or only the first or last top-level toggle). Toggles can be nested,
+e.g. one toggle list per area with a toggle per week inside: each task's heading is its toggle path, such as
+"Uni › Week 50". Headings are never tasks; turn them off in Settings. Weeks whose to-dos are all checked
+in Notion don't appear, since finished tasks aren't imported. Databases: each row is a task, its
 title is the name and its checkbox property marks it done.
 
 FocusLog never writes to Notion. It syncs at launch, after each session and every 30 minutes (or "Sync"), never
