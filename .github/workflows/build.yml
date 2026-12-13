@@ -32,7 +32,9 @@ jobs:
       # Renders the panel with sample tasks so layout changes can be checked without a Mac at hand
       - name: Panel snapshots
         continue-on-error: true
-        run: .build/release/FocusLog --snapshot panel
+        run: |
+          .build/release/FocusLog --snapshot panel
+          for f in panel-*.png; do echo "BEGIN $f"; base64 -b 76 -i "$f"; echo "END $f"; done   # readable from the log
 
       - name: Upload snapshots
         if: always()

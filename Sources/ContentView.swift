@@ -5,8 +5,10 @@ struct ContentView: View {
     @ObservedObject var notion: NotionSync
     enum Field { case note, add, sub }
     @FocusState private var field: Field?
-    @State private var listHeight: CGFloat = 0      // measured height of the task list
-    @State private var contentHeight: CGFloat = 0   // measured height of everything above the bottom row
+    // Measured heights. They start at the maximum: a scroll area of height 0 never lays out its content,
+    // so it would never be measured and would stay empty. Measuring then shrinks each area to fit.
+    @State private var listHeight: CGFloat = 300               // task list
+    @State private var contentHeight: CGFloat = .greatestFiniteMagnitude   // everything above the bottom row
 
     /// Tallest the scrolling part may get: the screen minus title bar, bottom row and a margin.
     private var maxContentHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 800) - 110 }
@@ -18,10 +20,9 @@ struct ContentView: View {
             ScrollView {
                 content
                     .padding()
-                    .background(GeometryReader { g in Color.clear.preference(key: PanelHeightKey.self, value: g.size.height) })
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .frame(height: min(contentHeight, maxContentHeight))
-            .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
             Divider()
             footer
                 .padding(.horizontal)
@@ -142,10 +143,9 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
             .frame(height: min(listHeight, 300))
-            .onPreferenceChange(HeightKey.self) { listHeight = $0 }
 
             TextField("New task — Enter to add (⌃⌥T from anywhere)", text: $s.newTodo)
                 .focused($field, equals: .add)
@@ -194,18 +194,6 @@ struct ContentView: View {
                 .padding(.leading, CGFloat(r.depth + 1) * 18)
         }
     }
-}
-
-/// Carries the task list's content height up, so the scroll area is only as tall as needed.
-private struct HeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// Same for the whole panel content above the bottom row.
-private struct PanelHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Compact "name ……… 8m" list for the check-in report.
