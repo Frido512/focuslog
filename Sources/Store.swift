@@ -110,12 +110,14 @@ final class Store: ObservableObject {
     private var breakAlerted = false
     private var breakTotal: TimeInterval = 0
     private var sessionNotes: [Session.Note] = []
-    private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("FocusLog")
+    private let dir: URL
     private var todosURL: URL { dir.appendingPathComponent("todos.json") }
     var eventsURL: URL { dir.appendingPathComponent("events.jsonl") }
 
-    init() {
+    /// `dir` holds todos.json and events.jsonl; tests and snapshots pass a temporary folder.
+    init(dir: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("FocusLog")) {
+        self.dir = dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601   // must match saveTodos()
         if let d = try? Data(contentsOf: todosURL), let t = try? dec.decode([Todo].self, from: d) { todos = t }

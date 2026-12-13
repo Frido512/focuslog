@@ -6,6 +6,11 @@ import Carbon.HIToolbox
 @main
 enum FocusLogApp {
     @MainActor static func main() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {   // developer aid, see Snapshot.swift
+            Snapshot.run(prefix: args[i + 1])
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

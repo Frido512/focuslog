@@ -28,3 +28,17 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest FocusLog.zip --title "FocusLog (latest build)" --notes "Built from ${{ github.sha }}"
+
+      # Renders the panel with sample tasks so layout changes can be checked without a Mac at hand
+      - name: Panel snapshots
+        continue-on-error: true
+        run: .build/release/FocusLog --snapshot panel
+
+      - name: Upload snapshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-snapshots
+          path: panel-*.png
+          if-no-files-found: ignore
