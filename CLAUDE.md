@@ -11,3 +11,7 @@ Write everything as if this repository is public. It may become public at any ti
 - Privacy by default: activity data stays on the user's Mac, and the README says exactly what is recorded.
 - Stay minimal: native Swift/SwiftUI, macOS 13+, no third-party dependencies unless clearly worth it.
 - Every push to `main` builds on GitHub Actions and replaces the `latest` release; keep that build green.
+- After any change to the panel's layout, check the CI snapshots: the build runs `FocusLog --snapshot panel`
+  (sample data in a temporary folder) and prints `panel-few.png` / `panel-many.png` base64-encoded into the
+  "Panel snapshots" step log, plus each window's size. A ScrollView whose height comes from measuring its own
+  content must never start at height 0: it then never lays out the content and stays empty.
