@@ -7,7 +7,7 @@ struct NotionItem {
     let title: String
     let checked: Bool
     var children: [NotionItem] = []
-    var section: String? = nil   // toggles it sits in, e.g. "Uni › Week 50"; shown as a heading
+    var section: String? = nil   // text lines it sits under, e.g. "Uni › Week 50"; shown as a heading
     var allChecked: Bool { checked && children.allSatisfy(\.allChecked) }
 }
 
@@ -90,24 +90,39 @@ struct NotionClient {
         return type.hasPrefix("heading_") && ((block[type] as? [String: Any])?["is_toggleable"] as? Bool ?? false)
     }
 
-    /// To-dos among `blocks`, in page order; nested to-dos become children. Each to-do carries the titles of
-    /// the toggles it sits in, at any depth ("Uni › Week 50"). Looks inside other containers
-    /// (columns, callouts…) but not into sub-pages or databases.
+    /// Block types whose text can label to-dos as a heading.
+    private static let textTypes: Set<String> = ["paragraph", "bulleted_list_item", "numbered_list_item",
+                                                 "toggle", "quote", "callout"]
+
+    /// To-dos among `blocks`, in page order; nested to-dos become children. Only to-dos become tasks.
+    /// Every other text line becomes part of a to-do's heading path ("Uni › Week 50 › Math"):
+    /// a line with nested content heads that content; a line without heads the to-dos after it on its level.
+    /// Headings ("#" blocks) and text starting with "#" are not shown, but start a new group and their content
+    /// is still read. Sub-pages and databases inside the page are skipped.
     private func collect(_ blocks: [[String: Any]], path: [String]) async throws -> [NotionItem] {
         var out: [NotionItem] = []
+        var label: String?   // last text line without nested content on this level
         for b in blocks {
-            guard let type = b["type"] as? String, let id = b["id"] as? String else { continue }
+            guard let type = b["type"] as? String, let id = b["id"] as? String,
+                  type != "child_page", type != "child_database" else { continue }
             let hasChildren = b["has_children"] as? Bool ?? false
-            if type == "to_do", let body = b["to_do"] as? [String: Any] {
-                let title = Self.text(body["rich_text"])
-                var item = NotionItem(id: id, title: title.isEmpty ? "Untitled" : title,
-                                      checked: body["checked"] as? Bool ?? false,
-                                      section: path.isEmpty ? nil : path.joined(separator: " › "))
-                if hasChildren { item.children = try await collect(children(of: id), path: path) }
-                if !title.isEmpty || !item.children.isEmpty { out.append(item) }
-            } else if hasChildren, type != "child_page", type != "child_database" {
-                let title = Self.isSection(b) ? Self.text((b[type] as? [String: Any])?["rich_text"]) : ""
-                out += try await collect(children(of: id), path: title.isEmpty ? path : path + [title])
+            let body = b[type] as? [String: Any]
+            let text = Self.text(body?["rich_text"])
+            let here = path + (label.map { [$0] } ?? [])
+
+            if type == "to_do" {
+                var item = NotionItem(id: id, title: text.isEmpty ? "Untitled" : text,
+                                      checked: body?["checked"] as? Bool ?? false,
+                                      section: here.isEmpty ? nil : here.joined(separator: " › "))
+                if hasChildren { item.children = try await collect(children(of: id), path: here) }
+                if !text.isEmpty || !item.children.isEmpty { out.append(item) }
+            } else if type.hasPrefix("heading_") || text.hasPrefix("#") {
+                label = nil
+                if hasChildren { out += try await collect(children(of: id), path: path) }
+            } else if Self.textTypes.contains(type), !text.isEmpty {
+                if hasChildren { out += try await collect(children(of: id), path: here + [text]) } else { label = text }
+            } else if hasChildren {   // columns, synced blocks, empty lines with content…
+                out += try await collect(children(of: id), path: here)
             }
         }
         return out
