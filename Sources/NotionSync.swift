@@ -95,8 +95,8 @@ struct NotionClient {
                                                  "toggle", "quote", "callout"]
 
     /// To-dos among `blocks`, in page order; nested to-dos become children. Only to-dos become tasks.
-    /// Every other text line becomes part of a to-do's heading path ("Uni › Week 50 › Math"):
-    /// a line with nested content heads that content; a line without heads the to-dos after it on its level.
+    /// Every other text line becomes part of a to-do's heading path ("Week 50 › Math"): a line with nested
+    /// content heads that content; a line without heads only the to-dos after it on its level, never later groups.
     /// Headings ("#" blocks) and text starting with "#" are not shown, but start a new group and their content
     /// is still read. Sub-pages and databases inside the page are skipped.
     private func collect(_ blocks: [[String: Any]], path: [String]) async throws -> [NotionItem] {
@@ -119,8 +119,12 @@ struct NotionClient {
             } else if type.hasPrefix("heading_") || text.hasPrefix("#") {
                 label = nil
                 if hasChildren { out += try await collect(children(of: id), path: path) }
-            } else if Self.textTypes.contains(type), !text.isEmpty {
-                if hasChildren { out += try await collect(children(of: id), path: here + [text]) } else { label = text }
+            } else if Self.textTypes.contains(type), !text.isEmpty, hasChildren {
+                // A line with nested content is its own group, beside (not under) earlier lines
+                label = nil
+                out += try await collect(children(of: id), path: path + [text])
+            } else if Self.textTypes.contains(type), !text.isEmpty, type != "toggle" {
+                label = text   // heads the to-dos that follow on this level (an empty toggle heads nothing)
             } else if hasChildren {   // columns, synced blocks, empty lines with content…
                 out += try await collect(children(of: id), path: here)
             }

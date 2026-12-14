@@ -16,13 +16,14 @@ struct Todo: Codable, Identifiable {
 struct TodoRow: Identifiable { let todo: Todo; let depth: Int; var id: UUID { todo.id } }
 
 /// One line of the task list: a heading (not a task) or a task.
+/// `level` is the heading's depth in the path; `indent` is how many heading levels a task sits under.
 enum ListEntry: Identifiable {
-    case heading(String, position: Int)   // position keeps ids unique when titles repeat
-    case task(TodoRow)
+    case heading(String, level: Int, position: Int)   // position keeps ids unique when titles repeat
+    case task(TodoRow, indent: Int)
     var id: String {
         switch self {
-        case .heading(let title, let position): return "h\(position):" + title
-        case .task(let row):      return row.id.uuidString
+        case .heading(let title, _, let position): return "h\(position):" + title
+        case .task(let row, _):                     return row.id.uuidString
         }
     }
 }
@@ -136,16 +137,24 @@ final class Store: ObservableObject {
     }
     /// What the task list shows: tasks in tree order, with a heading wherever the Notion section changes.
     /// Tasks without a section after a section get an "Other" heading, so they don't look like part of it.
+    /// Headings are nested like in Notion: a path "Week 8 › LEN" shows "Week 8" once and "LEN" indented below it;
+    /// only the levels that change are repeated.
     var listEntries: [ListEntry] {
-        guard showHeadings else { return rows.map { .task($0) } }
+        guard showHeadings else { return rows.map { .task($0, indent: 0) } }
         var out: [ListEntry] = []
-        var current: String?? = .none   // .none = nothing shown yet
+        var shown: [String]?   // heading path currently shown; nil = nothing shown yet
         for r in rows {
-            if r.depth == 0, current != .some(r.todo.section) {
-                if r.todo.section != nil || current != .none { out.append(.heading(r.todo.section ?? "Other", position: out.count)) }
-                current = .some(r.todo.section)
+            if r.depth == 0 {
+                let path = r.todo.section.map { $0.components(separatedBy: " › ") } ?? (shown == nil ? [] : ["Other"])
+                if path != shown {
+                    let same = zip(path, shown ?? []).prefix { $0 == $1 }.count
+                    for (level, title) in path.enumerated().dropFirst(same) {
+                        out.append(.heading(title, level: level, position: out.count))
+                    }
+                    shown = path
+                }
             }
-            out.append(.task(r))
+            out.append(.task(r, indent: max((shown ?? []).count - 1, 0)))
         }
         return out
     }

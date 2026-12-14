@@ -57,8 +57,8 @@ check-in with its interval time and checked tasks. Only ended sessions count tow
 
 Pages: only to-dos (checkboxes) become tasks; nested to-dos become subtasks. Every other text line (plain text,
 bullets, numbered items, toggles, quotes, callouts) becomes a heading for the to-dos it belongs to: a line with
-nested content heads that content, a line without heads the to-dos after it. Headings combine into a path such as
-"Uni › Week 50". Notion headings (# lines) and text starting with "#" are never shown, but the content inside them
+nested content heads that content, a line without heads only the to-dos after it. Nested headings show nested,
+as in Notion: "Week 50" once, with "Math" and "Physics" indented below it. Notion headings (# lines) and text starting with "#" are never shown, but the content inside them
 is read. Headings are never tasks, appear only while one of their tasks is in the list, and can be turned off in
 Settings. To-dos already checked in Notion aren't imported, so finished groups disappear. "Whole page" (default)
 reads everything; "First/Last toggle" reads only the first or last top-level toggle. Databases: each row is a task, its

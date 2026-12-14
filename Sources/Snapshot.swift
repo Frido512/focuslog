@@ -34,7 +34,8 @@ enum Snapshot {
     private static func sample(_ count: Int) -> [Todo] {
         var out: [Todo] = []
         for i in 1...count {
-            let section: String? = i <= count / 2 ? "Week 50" : (i <= count * 3 / 4 ? "Week 51" : nil)
+            let subjects = ["Week 50 › Math", "Week 50 › Physics", "Week 51 › Math"]
+            let section: String? = i <= count * 3 / 4 ? subjects[min((i - 1) * 4 / max(count, 1), 2)] : nil
             var t = Todo(title: "Sample task \(i)", done: i % 5 == 0)
             t.section = section
             t.notionID = section == nil ? nil : "sample-\(i)"

@@ -135,10 +135,14 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(s.listEntries) { entry in
                         switch entry {
-                        case .heading(let title, _):
-                            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
-                        case .task(let r):
-                            taskRow(r)
+                        case .heading(let title, let level, _):
+                            Text(title)
+                                .font(level == 0 ? .callout.weight(.semibold) : .caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, level == 0 ? 6 : 2)
+                                .padding(.leading, CGFloat(level) * 14)
+                        case .task(let r, let indent):
+                            taskRow(r, indent: indent)
                         }
                     }
                 }
@@ -172,7 +176,7 @@ struct ContentView: View {
     }
 
     /// One task: checkbox, title, "+" for a subtask, and the inline subtask field when adding.
-    @ViewBuilder private func taskRow(_ r: TodoRow) -> some View {
+    @ViewBuilder private func taskRow(_ r: TodoRow, indent: Int) -> some View {
         HStack {
             Button { s.toggle(r.todo.id) } label: {
                 Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
@@ -183,7 +187,7 @@ struct ContentView: View {
             Button { s.newSubtask = ""; s.addingUnder = r.todo.id } label: { Image(systemName: "plus") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Add subtask")
         }
-        .padding(.leading, CGFloat(r.depth) * 18)
+        .padding(.leading, CGFloat(indent) * 14 + CGFloat(r.depth) * 18)   // under its headings, then subtask depth
 
         if s.addingUnder == r.todo.id {
             TextField("Subtask — Enter to add, Esc to cancel", text: $s.newSubtask)
@@ -191,7 +195,7 @@ struct ContentView: View {
                 .onSubmit { s.addSubtask() }
                 .onExitCommand { s.cancelSubtask() }
                 .onAppear { DispatchQueue.main.async { field = .sub } }
-                .padding(.leading, CGFloat(r.depth + 1) * 18)
+                .padding(.leading, CGFloat(indent) * 14 + CGFloat(r.depth + 1) * 18)
         }
     }
 }
