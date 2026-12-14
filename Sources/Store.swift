@@ -95,6 +95,8 @@ final class Store: ObservableObject {
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
     var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
     var onShowSettings: (() -> Void)?                            // AppDelegate opens the settings window
+    var onHidePanel: (() -> Void)?                               // AppDelegate closes the panel
+    var quickAdd = false                                         // panel opened by the hotkey: close after adding
 
     private let sampler = UsageSampler()
     private var sessionApps: [String: TimeInterval] = [:]        // review part 2: whole session, memory only
@@ -229,6 +231,7 @@ final class Store: ObservableObject {
         guard phase == .checkIn else { return }
         commitCheckIn()
         runInterval(TimeInterval(minutes * 60), fresh: true)
+        onHidePanel?()   // answered: back to work
     }
 
     func extendTarget() {
@@ -379,6 +382,7 @@ final class Store: ObservableObject {
         todos.append(Todo(title: t))
         newTodo = ""
         log("todo_add", t)
+        if quickAdd { quickAdd = false; onHidePanel?() }   // quick capture via ⌃⌥T closes again
     }
 
     func addSubtask() {

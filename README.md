@@ -21,7 +21,8 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   right-click the menu-bar icon → Quit FocusLog, or ⌘Q while a FocusLog window is in front.
   Quitting mid-session ends the session first, so it is saved like clicking End.
 - The task list scrolls once it is taller than the panel allows.
-- **⌃⌥T** from any app opens the panel with the new-task field focused.
+- **⌃⌥T** from any app opens the panel with the new-task field focused; Enter adds the task and closes the panel.
+  (Opened by clicking, the panel stays open so you can add several tasks.)
 - **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.
   Checking a task also checks its subtasks; "Clear done" removes done tasks with their subtasks.
 - **Plan vs actual**: open tasks at Start are the plan (only tasks without subtasks count, since a parent is a
@@ -42,6 +43,7 @@ Both open with two parts:
    The first time a browser is in front, macOS asks whether FocusLog may control it: allow it, or websites stay
    empty. Firefox can't be read.
 
+Continue (or Enter in the note) closes the check-in and returns you to the app you were in.
 Each window shows how long it has been open. That time counts as work by default and appears in the worked time
 right away; untick "Count … as work" to leave it out. Worked time otherwise counts only while the interval timer runs.
 

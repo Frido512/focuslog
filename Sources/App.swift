@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onAlert = { [weak self] in self?.showPanel() }
         store.onShowHistory = { [weak self] in self?.showHistory() }
         store.onShowSettings = { [weak self] in self?.showSettings() }
+        store.onHidePanel = { [weak self] in self?.hidePanel() }
 
         // Notion (read-only): sync at launch, whenever a session ends, and every 30 minutes
         store.$phase.removeDuplicates().dropFirst().filter { $0 == .idle }
@@ -72,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
             Task { @MainActor in
                 self?.showPanel()
+                self?.store.quickAdd = true
                 self?.store.focusRequest += 1
             }
         }
@@ -123,8 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
+        store.quickAdd = false
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Closes the panel and, unless History or Settings is open, hands the keyboard back to the previous app.
+    private func hidePanel() {
+        panel.orderOut(nil)
+        if historyWindow?.isVisible != true && settingsWindow?.isVisible != true { NSApp.hide(nil) }
     }
 
     /// Opens a fresh history window (re-reads the log each time) and hides the floating panel.
