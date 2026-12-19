@@ -69,7 +69,11 @@ struct WeekGroup: Identifiable {
 struct HistoryView: View {
     enum Period: String, CaseIterable { case today = "Today", week = "This week", all = "All" }
 
+    enum Tab: String, CaseIterable { case sessions = "Sessions", done = "Done" }
+
     let url: URL
+    @ObservedObject var store: Store
+    @State private var tab = Tab.sessions
     @State private var sessions: [Session] = []
     @State private var period = Period.week
 
@@ -92,6 +96,18 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("View", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 200).padding(.top, 12)
+            if tab == .done { DoneList(s: store) } else { sessionsView }
+        }
+        .frame(minWidth: 420, minHeight: 360)
+        .onAppear { sessions = Session.load(from: url) }
+    }
+
+    private var sessionsView: some View {
         VStack(spacing: 0) {
             HStack {
                 Picker("Period", selection: $period) {
@@ -120,8 +136,51 @@ struct HistoryView: View {
                 }
             }
         }
-        .frame(minWidth: 420, minHeight: 360)
-        .onAppear { sessions = Session.load(from: url) }
+    }
+}
+
+/// Finished tasks grouped by the week they were done, newest first. Unchecking one puts it back in the panel.
+struct DoneList: View {
+    @ObservedObject var s: Store
+
+    var body: some View {
+        let cal = Calendar.current
+        let groups = Dictionary(grouping: s.doneList) { t in
+            t.doneAt.flatMap { cal.dateInterval(of: .weekOfYear, for: $0)?.start } ?? .distantPast
+        }
+        let weeks = groups.keys.sorted(by: >)
+        VStack(spacing: 0) {
+            Divider().padding(.top, 12)
+            if weeks.isEmpty {
+                Text("No finished tasks yet.").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(weeks, id: \.self) { week in
+                        Section {
+                            ForEach(groups[week] ?? []) { t in
+                                HStack(alignment: .firstTextBaseline) {
+                                    Button { s.toggle(t.id) } label: { Image(systemName: "checkmark.square.fill") }
+                                        .buttonStyle(.plain).help("Uncheck: back to the task list")
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(t.title)
+                                        if let sec = t.section { Text(sec).font(.caption).foregroundStyle(.secondary) }
+                                    }
+                                    Spacer()
+                                    if let d = t.doneAt {
+                                        Text(d.formatted(.dateTime.weekday().day().month().hour().minute()))
+                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        } header: {
+                            Text(week == .distantPast ? "Earlier"
+                                 : "Week of \(week.formatted(.dateTime.day().month())) · \(groups[week]?.count ?? 0) done")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

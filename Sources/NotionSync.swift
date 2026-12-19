@@ -231,12 +231,10 @@ final class NotionSync: ObservableObject {
         guard !busy else { return }
         guard let token = Keychain.token else { status = "Paste your token and click Save first."; return }
         guard !links.isEmpty else { status = "Add a page or database link (one per line)."; return }
-        guard store.phase == .idle else { status = "Syncs when the session ends."; return }
         busy = true
         defer { busy = false }
         do {
             let items = try await NotionClient(token: token).fetch(sources: links, pick: pick)
-            guard store.phase == .idle else { status = "Syncs when the session ends."; return }   // started meanwhile
             store.applyNotion(items)
             status = "Synced \(Self.count(items)) tasks at \(Date().formatted(date: .omitted, time: .shortened))"
         } catch {

@@ -172,10 +172,9 @@ struct ContentView: View {
     /// Bottom row, outside the scroll area so it is always visible.
     private var footer: some View {
         HStack {
-            Button("Clear done") { s.clearDone() }
             Button("History") { s.onShowHistory?() }
             Button("Settings") { s.onShowSettings?() }
-            if notion.configured && s.phase == .idle {
+            if notion.configured {
                 Button(notion.busy ? "Syncing…" : "Sync") { Task { await notion.sync(s) } }
                     .disabled(notion.busy)
                     .help(notion.status)

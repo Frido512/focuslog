@@ -141,8 +141,22 @@ final class Store: ObservableObject {
     }
 
     // MARK: Derived values
-    /// Tasks in tree order (each parent followed by its subtasks). A subtask whose parent is gone shows top-level.
+    /// Finished tasks: done, with every subtask done too. They leave the panel at once and are listed
+    /// under History → Done; a done task with an open subtask stays in the panel so the subtask has its place.
+    var finished: Set<UUID> {
+        let open = Set(todos.filter { !$0.done }.map(\.id))
+        return Set(todos.filter { $0.done && !descendants(of: $0.id).contains(where: open.contains) }.map(\.id))
+    }
+    /// Finished tasks, most recently done first (History → Done).
+    var doneList: [Todo] {
+        let f = finished
+        return todos.filter { f.contains($0.id) }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
+    }
+
+    /// Open tasks in tree order (each parent followed by its subtasks). A subtask whose parent is gone shows top-level.
     var rows: [TodoRow] {
+        let hidden = finished
+        let todos = self.todos.filter { !hidden.contains($0.id) }
         let ids = Set(todos.map(\.id))
         func parent(of t: Todo) -> UUID? { t.parentID.flatMap { ids.contains($0) ? $0 : nil } }
         func walk(_ parentID: UUID?, _ depth: Int) -> [TodoRow] {
@@ -454,13 +468,8 @@ final class Store: ObservableObject {
         log(done ? "todo_done" : "todo_undone", item.title)
     }
 
-    /// Removes done tasks together with their subtasks.
-    func clearDone() {
-        let gone = Set(todos.filter(\.done).flatMap { [$0.id] + descendants(of: $0.id) })
-        todos.removeAll { gone.contains($0.id) }
-    }
-
-    /// Mirrors Notion (read-only): updates titles and nesting, adds new tasks, drops tasks gone from Notion.
+    /// Mirrors Notion (read-only): updates titles and nesting, adds new tasks, drops open tasks gone from Notion
+    /// (done ones stay in the Done list).
     /// A task checked in FocusLog stays checked; a task checked in Notion gets checked here.
     /// Tasks already done in Notion that aren't in FocusLog are not imported. FocusLog-only tasks are kept.
     func applyNotion(_ items: [NotionItem]) {
@@ -479,7 +488,11 @@ final class Store: ObservableObject {
             }
         }
         add(items, parent: nil, section: nil)
-        todos = mirrored + todos.filter { $0.notionID == nil }
+        let keptDone = todos.filter { t in t.done && t.notionID.map { existing[$0] != nil } == true }
+        todos = mirrored + keptDone + todos.filter { $0.notionID == nil }
+        // Safe during a session: kept tasks keep their ids; drop plan entries whose task left Notion
+        let ids = Set(todos.map(\.id))
+        planned.formIntersection(ids); chosen.formIntersection(ids)
     }
 
     // MARK: Side effects

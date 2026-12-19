@@ -61,8 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onShowSettings = { [weak self] in self?.showSettings() }
         store.onHidePanel = { [weak self] in self?.hidePanel() }
 
-        // Notion (read-only): sync at launch, whenever a session ends, and every 30 minutes
-        store.$phase.removeDuplicates().dropFirst().filter { $0 == .idle }
+        // Notion (read-only): sync at launch, at each check-in, whenever a session ends, and every 30 minutes
+        store.$phase.removeDuplicates().dropFirst().filter { $0 == .idle || $0 == .checkIn }
             .sink { [weak self] _ in self?.syncNotion() }.store(in: &bag)
         syncTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.syncNotion() }
@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens a fresh history window (re-reads the log each time) and hides the floating panel.
     private func showHistory() {
         historyWindow?.close()
-        let w = NSWindow(contentViewController: NSHostingController(rootView: HistoryView(url: store.eventsURL)))
+        let w = NSWindow(contentViewController: NSHostingController(rootView: HistoryView(url: store.eventsURL, store: store)))
         w.title = "FocusLog History"
         w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
         w.setContentSize(NSSize(width: 460, height: 520))

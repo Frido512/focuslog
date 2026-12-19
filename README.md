@@ -24,7 +24,8 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 - **⌃⌥T** from any app opens the panel with the new-task field focused; Enter adds the task and closes the panel.
   (Opened by clicking, the panel stays open so you can add several tasks.)
 - **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.
-  Checking a task also checks its subtasks; "Clear done" removes done tasks with their subtasks.
+  Checking a task also checks its subtasks. A finished task (done, with all its subtasks done) leaves the
+  list at once and moves to History → Done, grouped by week; unchecking it there puts it back.
 - **Plan vs actual**: open tasks at Start are the plan (only tasks without subtasks count, since a parent is a
   container). The panel shows planned done / planned, plus unplanned extras.
 - **Picking tasks** (optional: "Pick tasks at start" in the panel or Settings): Start first turns the list into a picker. Click the tasks you want to
@@ -70,9 +71,9 @@ Settings. To-dos already checked in Notion aren't imported, so finished groups d
 reads everything; "First/Last toggle" reads only the first or last top-level toggle. Databases: each row is a task, its
 title is the name and its checkbox property marks it done.
 
-FocusLog never writes to Notion. It syncs at launch, after each session and every 30 minutes (or "Sync"), never
-during a session, so the plan stays fixed. Tasks checked in Notion get checked here; tasks checked here stay checked;
-tasks removed from Notion disappear; tasks already done in Notion aren't imported. Tasks you add in FocusLog stay local.
+FocusLog never writes to Notion. It syncs at launch, at each check-in, after each session and every 30 minutes (or
+"Sync"), also during a session: a task checked in Notion then counts as done in that session. Tasks checked in Notion
+get checked here; tasks checked here stay checked; open tasks removed from Notion disappear (done ones stay in Done); tasks already done in Notion aren't imported. Tasks you add in FocusLog stay local.
 
 ## Data
 `~/Library/Application Support/FocusLog/` — kept when you replace the app with a new version.
