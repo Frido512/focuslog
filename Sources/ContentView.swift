@@ -65,7 +65,10 @@ struct ContentView: View {
             // Controls change with the session phase
             HStack {
                 switch s.phase {
-                case .idle:    Button("Start") { s.start() }
+                case .idle where s.choosing:
+                    Button("Start (\(s.chosen.count))") { s.start() }.keyboardShortcut(.defaultAction)
+                    Button("Cancel") { s.cancelPick() }
+                case .idle:    Button("Start") { s.beginStart() }
                 case .running: Button("Pause") { s.pause() };  Button("End") { s.end() }
                 case .paused:  Button("Resume") { s.resume() }; Button("End") { s.end() }
                 case .checkIn: Button("Continue") { s.submitCheckIn() }; Button("End") { s.end() }
@@ -130,6 +133,12 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            if s.choosing {
+                Text("Click the tasks you want to work on (none = plan with all open tasks).")
+                    .font(.callout).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // Task list: headings + task tree, scrolls once taller than 300 pt
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -176,13 +185,32 @@ struct ContentView: View {
     }
 
     /// One task: checkbox, title, "+" for a subtask, and the inline subtask field when adding.
+    /// Picked for the running session and open → red; picked earlier but left open → pink (red wins).
+    private func color(of t: Todo) -> Color {
+        if t.done { return .primary }
+        if s.chosen.contains(t.id) { return .red }
+        return t.missedAt != nil ? .pink : .primary
+    }
+
     @ViewBuilder private func taskRow(_ r: TodoRow, indent: Int) -> some View {
         HStack {
-            Button { s.toggle(r.todo.id) } label: {
-                Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
-                    .strikethrough(r.todo.done)
+            if s.choosing {
+                // Pick mode: clicking picks or unpicks; done tasks and parents can't be picked
+                let picked = s.chosen.contains(r.todo.id)
+                Button { s.togglePick(r.todo.id) } label: {
+                    Label(r.todo.title, systemImage: picked ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(picked ? Color.red : s.canPick(r.todo.id) ? Color.primary : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(!s.canPick(r.todo.id))
+            } else {
+                Button { s.toggle(r.todo.id) } label: {
+                    Label(r.todo.title, systemImage: r.todo.done ? "checkmark.square.fill" : "square")
+                        .strikethrough(r.todo.done)
+                        .foregroundStyle(color(of: r.todo))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Spacer()
             Button { s.newSubtask = ""; s.addingUnder = r.todo.id } label: { Image(systemName: "plus") }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Add subtask")

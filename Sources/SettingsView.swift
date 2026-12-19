@@ -8,6 +8,10 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text("Session").font(.headline)
+            Toggle("Pick the tasks to work on when starting a session", isOn: $store.pickAtStart)
+            Divider()
+
             Text("Notion (read-only)").font(.headline)
 
             HStack {

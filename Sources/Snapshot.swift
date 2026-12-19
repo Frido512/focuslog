@@ -2,16 +2,24 @@ import AppKit
 import SwiftUI
 
 /// Developer aid: `FocusLog --snapshot <prefix>` renders the panel with sample tasks into
-/// `<prefix>-few.png` and `<prefix>-many.png`, then exits. CI uses it to show what the panel looks like.
+/// `<prefix>-few.png`, `-many.png`, `-pick.png` (picking tasks) and `-picked.png` (session running), then exits. CI uses it to show what the panel looks like.
 /// It works in a temporary folder, so it never touches the user's real data.
 enum Snapshot {
     @MainActor static func run(prefix: String) {
         NSApplication.shared.setActivationPolicy(.accessory)
-        for (name, count) in [("few", 3), ("many", 30)] {
+        for (name, count) in [("few", 3), ("many", 30), ("pick", 12), ("picked", 12)] {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslog-snapshot-\(name)")
             try? FileManager.default.removeItem(at: dir)
             let store = Store(dir: dir)
             store.todos = sample(count)
+            store.pickAtStart = true
+            if name == "pick" || name == "picked" {
+                // A task left over from an earlier pick (pink), then pick two tasks
+                if let i = store.todos.firstIndex(where: { store.canPick($0.id) }) { store.todos[i].missedAt = Date() }
+                store.beginStart()
+                for t in store.todos.filter({ store.canPick($0.id) }).dropFirst(1).prefix(2) { store.togglePick(t.id) }
+                if name == "picked" { store.start() }
+            }
 
             let host = NSHostingController(rootView: ContentView(s: store, notion: NotionSync()))
             host.sizingOptions = .preferredContentSize

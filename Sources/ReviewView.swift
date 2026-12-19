@@ -9,7 +9,8 @@ struct SessionReview {
     let target: TimeInterval          // 0 = no target
     let plannedDone: Int
     let plannedTotal: Int
-    let openPlanned: [String]         // planned tasks still unchecked
+    let picked: Bool                  // the plan was picked at start (open ones are now pink)
+    let plannedItems: [(title: String, done: Bool)]
     let unplannedDone: [String]       // tasks finished that weren't in the plan
     let notes: [Session.Note]
     let apps: [Usage]                 // part 2: whole session, deleted with the review
@@ -40,8 +41,9 @@ struct ReviewView: View {
                     Text("\(r.start.formatted(date: .omitted, time: .shortened)) – \(r.end.formatted(date: .omitted, time: .shortened))"
                          + " · worked \(fmtHM(worked))" + (r.target > 0 ? " of \(fmtHM(r.target))" : "")
                          + " · breaks \(fmtHM(r.breaks))")
-                    Text("Plan: \(r.plannedDone)/\(r.plannedTotal) done")
-                    if !r.openPlanned.isEmpty { list("Still open", r.openPlanned) }
+                    Text((r.picked ? "Picked" : "Plan") + ": \(r.plannedDone)/\(r.plannedTotal) done · \(r.plannedTotal - r.plannedDone) open")
+                    if r.picked { pickedList }
+                    else if !openPlanned.isEmpty { list("Still open", openPlanned) }
                     if !r.unplannedDone.isEmpty { list("Done, not planned", r.unplannedDone) }
                     if !r.notes.isEmpty {
                         Text("Check-ins").font(.caption).foregroundStyle(.secondary)
@@ -63,6 +65,19 @@ struct ReviewView: View {
             }
         }
         .font(.callout)
+    }
+
+    private var openPlanned: [String] { r.plannedItems.filter { !$0.done }.map(\.title) }
+
+    /// Picked tasks: done ones green, the rest pink (they stay pink in the list until done).
+    private var pickedList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Picked tasks").font(.caption).foregroundStyle(.secondary)
+            ForEach(Array(r.plannedItems.enumerated()), id: \.offset) { _, item in
+                Label(item.title, systemImage: item.done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(item.done ? Color.green : Color.pink)
+            }
+        }
     }
 
     private func list(_ title: String, _ items: [String]) -> some View {

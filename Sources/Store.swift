@@ -10,6 +10,7 @@ struct Todo: Codable, Identifiable {
     var parentID: UUID? = nil    // set for subtasks; missing in older files → top-level
     var notionID: String? = nil  // set for tasks imported from Notion
     var section: String? = nil   // Notion toggle title it belongs to; shown as a heading, never a task
+    var missedAt: Date? = nil    // picked for a session that ended before it was done (shown pink until done)
 }
 
 /// A todo as shown in the list: tree order, with its nesting depth.
@@ -68,6 +69,13 @@ final class Store: ObservableObject {
     @Published var showHeadings = UserDefaults.standard.object(forKey: "showHeadings") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showHeadings, forKey: "showHeadings") }
     }
+    @Published var pickAtStart = UserDefaults.standard.object(forKey: "pickAtStart") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(pickAtStart, forKey: "pickAtStart") }
+    }
+
+    // MARK: Picking tasks at start
+    @Published private(set) var choosing = false                 // the list is in pick mode
+    @Published private(set) var chosen = Set<UUID>()             // picked for this session (shown red)
 
     // MARK: Session state
     @Published private(set) var phase = Phase.idle
@@ -194,7 +202,29 @@ final class Store: ObservableObject {
     }
 
     // MARK: Session control
+    /// Start button: with "pick at start" on and open tasks around, the list turns into a picker first.
+    func beginStart() {
+        guard phase == .idle else { return }
+        if pickAtStart && todos.contains(where: { canPick($0.id) }) {
+            chosen = []
+            choosing = true
+        } else {
+            start()
+        }
+    }
+
+    /// Only open tasks without subtasks can be picked (the same tasks a plan counts).
+    func canPick(_ id: UUID) -> Bool { todos.contains { $0.id == id && !$0.done } && isLeaf(id) }
+
+    func togglePick(_ id: UUID) {
+        guard choosing, canPick(id) else { return }
+        if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+    }
+
+    func cancelPick() { choosing = false; chosen = [] }
+
     func start() {
+        choosing = false
         finishReview()
         sessionStart = Date()
         worked = 0
@@ -203,7 +233,8 @@ final class Store: ObservableObject {
         breakTotal = 0
         sessionNotes = []
         sessionApps = [:]; sessionSites = [:]
-        planned = Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id))
+        // Picked tasks are the plan; without a pick, every open task is
+        planned = chosen.isEmpty ? Set(todos.filter { !$0.done && isLeaf($0.id) }.map(\.id)) : chosen
         log("start", todos.filter { planned.contains($0.id) }.map(\.title).joined(separator: " | "))
         startTicker()
         runInterval(TimeInterval(minutes * 60), fresh: true)
@@ -249,16 +280,23 @@ final class Store: ObservableObject {
         }
         mergeIntervalUsage()
         let now = Date()
+        // Picked tasks left open turn pink until done; picked tasks that got done lose the mark
+        var updated = todos
+        for i in updated.indices where chosen.contains(updated[i].id) {
+            updated[i].missedAt = updated[i].done ? nil : now
+        }
+        if !chosen.isEmpty { todos = updated }
         review = SessionReview(
             start: sessionStart ?? now, end: now, worked: worked, breaks: breakTotal, target: target,
             plannedDone: plannedDone, plannedTotal: planned.count,
-            openPlanned: todos.filter { planned.contains($0.id) && !$0.done }.map(\.title),
+            picked: !chosen.isEmpty,
+            plannedItems: todos.filter { planned.contains($0.id) }.map { ($0.title, $0.done) },
             unplannedDone: unplannedDoneTodos.map(\.title),
             notes: sessionNotes,
             apps: top(sessionApps), sites: top(sessionSites))
         log("end", "worked \(fmtHM(worked)), breaks \(fmtHM(breakTotal)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned",
             worked: worked)
-        phase = .idle; planned = []; sessionStart = nil; worked = 0; target = 0
+        phase = .idle; planned = []; chosen = []; sessionStart = nil; worked = 0; target = 0
         recentApps = []; recentSites = []; sessionApps = [:]; sessionSites = [:]
         reviewElapsed = 0; countReview = true   // ticker keeps running to time the review
         focus(false)
