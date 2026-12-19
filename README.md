@@ -27,7 +27,7 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   Checking a task also checks its subtasks; "Clear done" removes done tasks with their subtasks.
 - **Plan vs actual**: open tasks at Start are the plan (only tasks without subtasks count, since a parent is a
   container). The panel shows planned done / planned, plus unplanned extras.
-- **Picking tasks** (optional, Settings): Start first turns the list into a picker. Click the tasks you want to
+- **Picking tasks** (optional: "Pick tasks at start" in the panel or Settings): Start first turns the list into a picker. Click the tasks you want to
   work on, then "Start (N)". Picked tasks are the plan and show red during the session; in the review, done ones
   are green. Picked tasks still open when the session ends show pink from then on, until done (picked again,
   they turn red). Starting with none picked plans with all open tasks, as before.

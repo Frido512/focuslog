@@ -51,6 +51,8 @@ struct ContentView: View {
                     Stepper("\(fmtHM(Double(s.targetMinutes * 60))) h", value: $s.targetMinutes, in: 15...720, step: 15)
                         .disabled(!s.targetOn)
                 }
+                // Same setting as in Settings → Session: ask which tasks to work on when starting
+                if !s.choosing { Toggle("Pick tasks at start", isOn: $s.pickAtStart) }
             } else {
                 HStack {
                     Text(s.target > 0
