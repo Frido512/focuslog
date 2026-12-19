@@ -17,29 +17,34 @@ enum WeekPick: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// The Notion integration token, kept in the macOS Keychain (never in files or UserDefaults).
+/// Tokens kept in the macOS Keychain (never in files or UserDefaults): Notion, and GitHub for updates.
 enum Keychain {
-    private static var query: [String: Any] {
+    private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "FocusLog",
-         kSecAttrAccount as String: "notion-token"]
+         kSecAttrAccount as String: account]
     }
 
-    static var token: String? {
-        get {
-            var q = query
-            q[kSecReturnData as String] = true
-            var out: AnyObject?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-            return String(data: d, encoding: .utf8)
-        }
-        set {
-            SecItemDelete(query as CFDictionary)
-            guard let v = newValue, !v.isEmpty else { return }
-            var q = query
-            q[kSecValueData as String] = Data(v.utf8)
-            SecItemAdd(q as CFDictionary, nil)
-        }
+    static func read(_ account: String) -> String? {
+        var q = query(account)
+        q[kSecReturnData as String] = true
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    /// nil or "" deletes the entry.
+    static func write(_ account: String, _ value: String?) {
+        SecItemDelete(query(account) as CFDictionary)
+        guard let v = value, !v.isEmpty else { return }
+        var q = query(account)
+        q[kSecValueData as String] = Data(v.utf8)
+        SecItemAdd(q as CFDictionary, nil)
+    }
+
+    static var token: String? {   // Notion
+        get { read("notion-token") }
+        set { write("notion-token", newValue) }
     }
 }
 

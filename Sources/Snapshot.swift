@@ -21,7 +21,7 @@ enum Snapshot {
                 if name == "picked" { store.start() }
             }
 
-            let host = NSHostingController(rootView: ContentView(s: store, notion: NotionSync()))
+            let host = NSHostingController(rootView: ContentView(s: store, notion: NotionSync(), updater: Updater()))
             host.sizingOptions = .preferredContentSize
             let window = NSWindow(contentViewController: host)
             window.orderFront(nil)

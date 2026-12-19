@@ -19,5 +19,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>NSAppleEventsUsageDescription</key><string>FocusLog reads the active browser tab to show which websites you used in the last interval. Nothing is stored.</string>
 </dict></plist>
 EOF
+# CI builds record their repository and commit, so the app can find newer builds (see Updater.swift)
+if [ -n "$GITHUB_REPOSITORY" ] && [ -n "$GITHUB_SHA" ]; then
+  /usr/libexec/PlistBuddy -c "Add :FocusLogRepo string $GITHUB_REPOSITORY" \
+                          -c "Add :FocusLogBuild string $GITHUB_SHA" "$APP/Contents/Info.plist"
+fi
 codesign --force -s - "$APP"   # ad-hoc signature so macOS runs it locally
 echo "Built $APP — move it to /Applications and open it."

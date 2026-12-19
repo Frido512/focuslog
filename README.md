@@ -8,6 +8,14 @@ unzip, move `FocusLog.app` to /Applications. First launch: System Settings → P
 
 Building locally instead: `xcode-select --install` once, then `./build.sh`.
 
+### Updates
+Builds from GitHub Actions know their repository and commit. At launch and every 6 hours (Settings → Updates, can be
+turned off) FocusLog asks GitHub for the **latest** release; if it's a newer build, the panel shows "Update: …" with
+**Install** (also in the right-click menu, not during a session). Install downloads the zip, checks it is a validly
+signed FocusLog.app, quits, swaps the app in place and reopens it. Your data is untouched. If the repository is
+private, paste a fine-grained GitHub token with read-only access to its contents in Settings → Updates (kept in the
+Keychain). Locally built copies don't check for updates.
+
 ## Focus mode (optional)
 In the Shortcuts app create two shortcuts:
 - **FocusLog On**: action "Set Focus" → your focus (e.g. Do Not Disturb) → Turn On
@@ -82,4 +90,4 @@ get checked here; tasks checked here stay checked; open tasks removed from Notio
   tasks), break_over, target_reached, target_extend, todo_add/done/undone, end (with worked seconds), review (review
   time counted as work). No app or website data.
 
-Settings live in the app's preferences; the Notion token lives in the Keychain.
+Settings live in the app's preferences; the Notion and GitHub tokens live in the Keychain.

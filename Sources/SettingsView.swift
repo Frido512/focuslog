@@ -4,7 +4,9 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var sync: NotionSync
     @ObservedObject var store: Store
+    @ObservedObject var updater: Updater
     @State private var token = ""
+    @State private var githubToken = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -43,13 +45,51 @@ struct SettingsView: View {
             Text("""
                  Setup: on notion.so/profile/integrations create an internal integration and copy its secret. \
                  Then open each page or database in Notion → ••• → Connections → add the integration. \
-                 FocusLog only reads; it syncs at launch, after each session and every 30 minutes.
+                 FocusLog only reads; it syncs at launch, at each check-in, after each session and every 30 minutes.
                  """)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            updates
         }
         .padding()
         .frame(width: 460)
+    }
+
+    /// Updates from the GitHub release "latest"; only builds made by CI know their repository and commit.
+    @ViewBuilder private var updates: some View {
+        Divider()
+        Text("Updates").font(.headline)
+        if updater.enabled {
+            Toggle("Check for new builds automatically (at launch and every 6 hours)", isOn: $updater.autoCheck)
+            HStack {
+                SecureField(updater.hasToken ? "GitHub token saved; paste a new one to replace it"
+                                             : "GitHub token (only for a private repository)", text: $githubToken)
+                    .onSubmit(saveGitHubToken)
+                Button("Save", action: saveGitHubToken).disabled(githubToken.isEmpty)
+                if updater.hasToken { Button("Remove") { updater.saveToken("") } }
+            }
+            HStack {
+                Button("Check now") { Task { await updater.check() } }.disabled(updater.busy)
+                if updater.available != nil {
+                    Button("Install") { Task { await updater.install() } }.disabled(updater.busy || store.phase != .idle)
+                }
+                Text(updater.busy ? "Working…" : updater.status).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("""
+                 Build \(updater.shortBuild). A private repository needs a fine-grained GitHub token with read-only                  access to its contents (github.com → Settings → Developer settings). It is kept in the Keychain.
+                 """)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("This is a local build: it doesn't check for updates.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func saveGitHubToken() {
+        guard !githubToken.isEmpty else { return }
+        updater.saveToken(githubToken)
+        githubToken = ""
+        Task { await updater.check() }
     }
 
     /// Saves the token, then syncs right away if links are already there.

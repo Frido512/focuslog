@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var s: Store
     @ObservedObject var notion: NotionSync
+    @ObservedObject var updater: Updater
     enum Field { case note, add, sub }
     @FocusState private var field: Field?
     // Measured heights. They start at the maximum: a scroll area of height 0 never lays out its content,
@@ -24,6 +25,7 @@ struct ContentView: View {
             }
             .frame(height: min(contentHeight, maxContentHeight))
             Divider()
+            if updater.available != nil { updateRow.padding(.horizontal).padding(.top, 8) }
             footer
                 .padding(.horizontal)
                 .padding(.vertical, 8)
@@ -167,6 +169,19 @@ struct ContentView: View {
                 .onSubmit { s.addTodo() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Shown when a newer build is out; installing quits and reopens FocusLog, so it waits for the session to end.
+    private var updateRow: some View {
+        HStack {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
+            Text("Update: \(updater.summary)").lineLimit(1).truncationMode(.tail)
+            Spacer()
+            Button(updater.busy ? "Installing…" : "Install") { Task { await updater.install() } }
+                .disabled(updater.busy || s.phase != .idle)
+                .help(s.phase == .idle ? "Downloads the new build, quits and reopens FocusLog" : "Available after the session")
+        }
+        .font(.caption)
     }
 
     /// Bottom row, outside the scroll area so it is always visible.

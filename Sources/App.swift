@@ -23,11 +23,13 @@ enum FocusLogApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store: Store
     let notion = NotionSync()
+    let updater = Updater()
     private var statusItem: NSStatusItem!
     private var panel: NSPanel!
     private var historyWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var syncTimer: Timer?
+    private var updateTimer: Timer?
     private var hotKey: HotKey?
     private var bag = Set<AnyCancellable>()
 
@@ -46,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTitle()
 
         // Floating panel hosting the SwiftUI view; resizes to fit its content
-        let host = NSHostingController(rootView: ContentView(s: store, notion: notion))
+        let host = NSHostingController(rootView: ContentView(s: store, notion: notion, updater: updater))
         host.sizingOptions = .preferredContentSize
         panel = NSPanel(contentViewController: host)
         panel.title = "FocusLog"
@@ -68,6 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.syncNotion() }
         }
         syncNotion()
+
+        // Updates: look for a newer build at launch and every 6 hours (if on); installing is always a click
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.autoCheckUpdate() }
+        }
+        autoCheckUpdate()
 
         // ⌃⌥T from any app → panel with the "new task" field focused
         hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
@@ -120,6 +128,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.finishReview()
     }
 
+    private func autoCheckUpdate() {
+        guard updater.autoCheck else { return }
+        Task { await updater.check() }
+    }
+
     private func syncNotion() {
         Task { await notion.sync(store) }
     }
@@ -153,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showSettings() {
         settingsWindow?.close()
-        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(sync: notion, store: store)))
+        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(sync: notion, store: store, updater: updater)))
         w.title = "FocusLog Settings"
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
@@ -176,6 +189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Open FocusLog", action: #selector(menuOpen), keyEquivalent: "").target = self
         menu.addItem(withTitle: "History", action: #selector(menuHistory), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings", action: #selector(menuSettings), keyEquivalent: "").target = self
+        if updater.available != nil && store.phase == .idle {
+            menu.addItem(withTitle: "Install Update…", action: #selector(menuUpdate), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit FocusLog", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu                 // attach only for this click, so left clicks keep toggling
@@ -186,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpen() { showPanel() }
     @objc private func menuHistory() { showHistory() }
     @objc private func menuSettings() { showSettings() }
+    @objc private func menuUpdate() { Task { await updater.install() } }
 }
 
 /// System-wide hotkey via Carbon. Needs no Accessibility permission.
