@@ -75,7 +75,7 @@ struct ReviewView: View {
             Text("Picked tasks").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(r.plannedItems.enumerated()), id: \.offset) { _, item in
                 Label(item.title, systemImage: item.done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(item.done ? Color.green : Color.pink)
+                    .foregroundStyle(item.done ? Color.green : Color.missed)
             }
         }
     }

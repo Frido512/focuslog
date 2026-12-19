@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 enum Phase { case idle, running, paused, checkIn }
 
@@ -42,6 +43,11 @@ struct Event: Codable {
 
 /// One row of an activity report (apps or websites). Never written to disk.
 struct Usage: Identifiable { let name: String; let secs: TimeInterval; var id: String { name } }
+
+extension Color {
+    /// Picked tasks left open after their session: a clear pink, distinct from the red of picked tasks.
+    static let missed = Color(red: 0.93, green: 0.42, blue: 0.78)
+}
 
 func fmtHM(_ s: TimeInterval) -> String { let m = Int(s) / 60; return String(format: "%d:%02d", m / 60, m % 60) }
 func fmtMS(_ s: TimeInterval) -> String { let x = Int(s); return String(format: "%d:%02d", x / 60, x % 60) }

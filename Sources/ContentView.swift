@@ -74,7 +74,7 @@ struct ContentView: View {
                 case .checkIn: Button("Continue") { s.submitCheckIn() }; Button("End") { s.end() }
                 }
                 Spacer()
-                Toggle("Focus mode", isOn: $s.useFocus)
+                if !s.choosing { Toggle("Focus mode", isOn: $s.useFocus) }   // keeps the pick row narrow
             }
 
             // Review of the session that just ended
@@ -189,7 +189,7 @@ struct ContentView: View {
     private func color(of t: Todo) -> Color {
         if t.done { return .primary }
         if s.chosen.contains(t.id) { return .red }
-        return t.missedAt != nil ? .pink : .primary
+        return t.missedAt != nil ? .missed : .primary
     }
 
     @ViewBuilder private func taskRow(_ r: TodoRow, indent: Int) -> some View {
@@ -199,7 +199,8 @@ struct ContentView: View {
                 let picked = s.chosen.contains(r.todo.id)
                 Button { s.togglePick(r.todo.id) } label: {
                     Label(r.todo.title, systemImage: picked ? "largecircle.fill.circle" : "circle")
-                        .foregroundStyle(picked ? Color.red : s.canPick(r.todo.id) ? Color.primary : Color.secondary)
+                        .foregroundStyle(picked ? Color.red : !s.canPick(r.todo.id) ? Color.secondary
+                                         : r.todo.missedAt != nil ? Color.missed : Color.primary)
                 }
                 .buttonStyle(.plain)
                 .disabled(!s.canPick(r.todo.id))
