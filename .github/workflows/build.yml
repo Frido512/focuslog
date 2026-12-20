@@ -14,7 +14,19 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to a full commit hash (comment = the version it was): a tag can be moved, a hash cannot.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0    # whole history, so the secret scan sees every commit
+
+      # Fails the build (and so skips the release) if any commit contains something that looks like a secret.
+      # --redact keeps found values out of this public log.
+      - name: Scan for secrets (gitleaks)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install gitleaks
+          gitleaks git --redact -v .
 
       - name: Build app bundle
         run: ./build.sh
@@ -39,7 +51,7 @@ jobs:
       - name: Upload snapshots
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: panel-snapshots
           path: panel-*.png
