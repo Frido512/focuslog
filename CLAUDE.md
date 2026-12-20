@@ -1,6 +1,6 @@
 # FocusLog: working rules
 
-Write everything as if this repository is public. It may become public at any time.
+This repository is public. Write everything with that in mind; the build also scans every commit for secrets (gitleaks) and stops if it finds one.
 
 - Leave secrets, tokens, passwords, server names, hostnames, IP addresses and personal data out of code, comments,
   commits and docs. Machine-specific settings (e.g. a future sync server) are entered in the app and stored locally

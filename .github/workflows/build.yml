@@ -39,9 +39,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          # The app compares this commit with its own; the commit message shows in its update prompt
+          # The app compares this commit with its own; the last non-merge commit message shows in its update prompt
           gh release create latest FocusLog.zip --title "FocusLog (latest build)" \
-            --notes "$(git log -1 --format=%s)"$'\n\n'"Built from $GITHUB_SHA"
+            --notes "$(git log -1 --no-merges --format=%s)"$'\n\n'"Built from $GITHUB_SHA"
 
       # Renders the panel with sample tasks so layout changes can be checked without a Mac at hand
       - name: Panel snapshots
