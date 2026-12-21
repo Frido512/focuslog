@@ -62,8 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onShowHistory = { [weak self] in self?.showHistory() }
         store.onShowSettings = { [weak self] in self?.showSettings() }
         store.onHidePanel = { [weak self] in self?.hidePanel() }
+        store.onNotionCheck = { [weak self] in
+            guard let self else { return }
+            Task { await self.notion.pushChecks(self.store) }
+        }
 
-        // Notion (read-only): sync at launch, at each check-in, whenever a session ends, and every 30 minutes
+        // Notion: sync at launch, at each check-in, whenever a session ends, and every 30 minutes
         store.$phase.removeDuplicates().dropFirst().filter { $0 == .idle || $0 == .checkIn }
             .sink { [weak self] _ in self?.syncNotion() }.store(in: &bag)
         syncTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in

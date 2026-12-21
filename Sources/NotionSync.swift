@@ -8,6 +8,7 @@ struct NotionItem {
     let checked: Bool
     var children: [NotionItem] = []
     var section: String? = nil   // text lines it sits under, e.g. "Uni › Week 50"; shown as a heading
+    var checkProperty: String? = nil   // database rows: the checkbox property that marks it done; nil for to-do blocks
     var allChecked: Bool { checked && children.allSatisfy(\.allChecked) }
 }
 
@@ -48,7 +49,7 @@ enum Keychain {
     }
 }
 
-/// Read-only Notion API client: reads to-dos from pages and rows from databases.
+/// Notion API client: reads to-dos from pages and rows from databases; the only write is checking one as done.
 struct NotionClient {
     struct APIError: LocalizedError {
         let message: String
@@ -163,22 +164,36 @@ struct NotionClient {
                       let props = row["properties"] as? [String: [String: Any]] else { continue }
                 let sorted = props.sorted { $0.key < $1.key }.map(\.value)
                 let title = sorted.first { $0["type"] as? String == "title" }.map { Self.text($0["title"]) } ?? ""
-                let checked = sorted.first { $0["type"] as? String == "checkbox" }?["checkbox"] as? Bool ?? false
-                if !title.isEmpty { out.append(NotionItem(id: rowID, title: title, checked: checked)) }
+                let box = props.sorted { $0.key < $1.key }.first { $0.value["type"] as? String == "checkbox" }
+                let checked = box?.value["checkbox"] as? Bool ?? false
+                if !title.isEmpty {
+                    out.append(NotionItem(id: rowID, title: title, checked: checked, checkProperty: box?.key))
+                }
             }
             cursor = json["has_more"] as? Bool == true ? json["next_cursor"] as? String : nil
         } while cursor != nil
         return out
     }
 
+    // MARK: Writing
+    /// Checks one task in Notion: a to-do block's box, or a database row's checkbox property. Never unchecks.
+    func check(_ id: String, property: String?) async throws {
+        if let property {
+            _ = try await request("pages/\(id)", body: ["properties": [property: ["checkbox": true]]], method: "PATCH")
+        } else {
+            _ = try await request("blocks/\(id)", body: ["to_do": ["checked": true]], method: "PATCH")
+        }
+    }
+
     // MARK: HTTP
-    private func request(_ path: String, body: [String: Any]? = nil, retry: Bool = true) async throws -> [String: Any] {
+    private func request(_ path: String, body: [String: Any]? = nil, method: String = "POST",
+                         retry: Bool = true) async throws -> [String: Any] {
         guard let url = URL(string: "https://api.notion.com/v1/" + path) else { throw APIError(message: "Bad request") }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
         if let body {
-            req.httpMethod = "POST"
+            req.httpMethod = method
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
@@ -188,12 +203,14 @@ struct NotionClient {
         if status == 429, retry {   // rate limited: wait as told, then try once more
             let wait = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
             try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            return try await request(path, body: body, retry: false)
+            return try await request(path, body: body, method: method, retry: false)
         }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         switch status {
         case 200: return json
         case 401: throw APIError(message: "Notion rejected the token. Paste it again in Settings.")
+        case 403: throw APIError(message: "Notion doesn't let FocusLog check tasks: in the integration's settings, "
+                                 + "turn on \"Update content\".")
         case 404: throw APIError(message: "Notion can't see a page. Open it in Notion → ••• → Connections → add your integration.")
         default:  throw APIError(message: json["message"] as? String ?? "Notion error \(status)")
         }
@@ -205,7 +222,7 @@ struct NotionClient {
     }
 }
 
-/// Notion settings and sync state. Sync is read-only and runs only between sessions, so a plan never changes mid-session.
+/// Notion settings and sync state. A sync reads everything, then checks in Notion the tasks you checked here.
 @MainActor
 final class NotionSync: ObservableObject {
     @Published var sources = UserDefaults.standard.string(forKey: "notionSources") ?? "" {
@@ -214,7 +231,11 @@ final class NotionSync: ObservableObject {
     @Published var pick = WeekPick(rawValue: UserDefaults.standard.string(forKey: "notionPick") ?? "") ?? .all {
         didSet { UserDefaults.standard.set(pick.rawValue, forKey: "notionPick") }
     }
+    @Published var writeChecks = UserDefaults.standard.object(forKey: "notionWriteChecks") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(writeChecks, forKey: "notionWriteChecks") }
+    }
     @Published private(set) var hasToken = Keychain.token != nil
+    private var pushAgain = false   // a task was checked while busy: push once more afterwards
     @Published private(set) var status = ""
     @Published private(set) var busy = false
 
@@ -239,12 +260,43 @@ final class NotionSync: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            let items = try await NotionClient(token: token).fetch(sources: links, pick: pick)
-            store.applyNotion(items)
-            status = "Synced \(Self.count(items)) tasks at \(Date().formatted(date: .omitted, time: .shortened))"
+            let client = NotionClient(token: token)
+            let items = try await client.fetch(sources: links, pick: pick)
+            store.applyNotion(items)   // also learns each row's checkbox property, needed for pushing
+            let pushed = try await push(store, client)
+            status = "Synced \(Self.count(items)) tasks" + (pushed > 0 ? ", checked \(pushed) in Notion" : "")
+                + " at \(Date().formatted(date: .omitted, time: .shortened))"
         } catch {
             status = error.localizedDescription
         }
+        if pushAgain { pushAgain = false; await pushChecks(store) }
+    }
+
+    /// Checks in Notion what was just checked here (without reading); runs right after you check a Notion task.
+    func pushChecks(_ store: Store) async {
+        guard writeChecks, let token = Keychain.token else { return }
+        guard !busy else { pushAgain = true; return }
+        busy = true
+        defer { busy = false }
+        do {
+            let pushed = try await push(store, NotionClient(token: token))
+            if pushed > 0 { status = "Checked \(pushed) task\(pushed == 1 ? "" : "s") in Notion" }
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// Sends the pending checks; a failed one stays pending for the next sync.
+    private func push(_ store: Store, _ client: NotionClient) async throws -> Int {
+        guard writeChecks else { return 0 }
+        var done = 0
+        for t in store.todos where t.notionPending == true && t.done {
+            guard let id = t.notionID else { continue }
+            try await client.check(id, property: t.notionCheckProperty)
+            store.markPushed(t.id)
+            done += 1
+        }
+        return done
     }
 
     private static func count(_ items: [NotionItem]) -> Int { items.reduce(0) { $0 + 1 + count($1.children) } }

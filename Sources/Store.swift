@@ -12,6 +12,8 @@ struct Todo: Codable, Identifiable {
     var notionID: String? = nil  // set for tasks imported from Notion
     var section: String? = nil   // Notion toggle title it belongs to; shown as a heading, never a task
     var missedAt: Date? = nil    // picked for a session that ended before it was done (shown pink until done)
+    var notionCheckProperty: String? = nil   // Notion database rows: checkbox property to check when done
+    var notionPending: Bool? = nil           // checked here, not yet checked in Notion
 }
 
 /// A todo as shown in the list: tree order, with its nesting depth.
@@ -115,6 +117,7 @@ final class Store: ObservableObject {
     var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
     var onShowSettings: (() -> Void)?                            // AppDelegate opens the settings window
     var onHidePanel: (() -> Void)?                               // AppDelegate closes the panel
+    var onNotionCheck: (() -> Void)?                             // AppDelegate checks the task in Notion too
     var quickAdd = false                                         // panel opened by the hotkey: close after adding
 
     private let sampler = UsageSampler()
@@ -476,12 +479,19 @@ final class Store: ObservableObject {
         for i in updated.indices where affected.contains(updated[i].id) && updated[i].done != done {
             updated[i].done = done
             updated[i].doneAt = done ? Date() : nil
+            if updated[i].notionID != nil { updated[i].notionPending = done ? true : nil }   // Notion never unchecks
         }
         todos = updated
+        if done, todos.contains(where: { $0.notionPending == true }) { onNotionCheck?() }
         log(done ? "todo_done" : "todo_undone", item.title)
     }
 
-    /// Mirrors Notion (read-only): updates titles and nesting, adds new tasks, drops open tasks gone from Notion
+    /// Notion has checked this task too.
+    func markPushed(_ id: UUID) {
+        if let i = todos.firstIndex(where: { $0.id == id }) { todos[i].notionPending = nil }
+    }
+
+    /// Mirrors Notion: updates titles and nesting, adds new tasks, drops open tasks gone from Notion
     /// (done ones stay in the Done list).
     /// A task checked in FocusLog stays checked; a task checked in Notion gets checked here.
     /// Tasks already done in Notion that aren't in FocusLog are not imported. FocusLog-only tasks are kept.
@@ -495,7 +505,9 @@ final class Store: ObservableObject {
                 t.title = it.title
                 t.parentID = parent
                 t.section = it.section ?? section   // subtasks inherit their parent's heading
+                t.notionCheckProperty = it.checkProperty
                 if it.checked && !t.done { t.done = true; t.doneAt = Date() }
+                if it.checked { t.notionPending = nil }   // already checked there
                 mirrored.append(t)
                 add(it.children, parent: t.id, section: t.section)
             }

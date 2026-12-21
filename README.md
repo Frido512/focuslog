@@ -69,9 +69,10 @@ right away; untick "Count … as work" to leave it out. Worked time otherwise co
 the period's total. Each session shows its time span, worked and break time, plan vs actual, the plan, and every
 check-in with its interval time and checked tasks. Only ended sessions count toward totals.
 
-### Notion (optional, read-only)
+### Notion (optional)
 1. On notion.so/profile/integrations create an internal integration and copy its secret.
-2. In Notion, open each page or database → ••• → Connections → add the integration.
+2. In Notion, open each page or database → ••• → Connections → add the integration. To let FocusLog check tasks
+   in Notion, give the integration the "Update content" capability (otherwise it only reads).
 3. In FocusLog: Settings → paste the token (stored in the macOS Keychain) and the links, one per line.
 
 Pages: only to-dos (checkboxes) become tasks; nested to-dos become subtasks. Every other text line (plain text,
@@ -83,7 +84,10 @@ Settings. To-dos already checked in Notion aren't imported, so finished groups d
 reads everything; "First/Last toggle" reads only the first or last top-level toggle. Databases: each row is a task, its
 title is the name and its checkbox property marks it done.
 
-FocusLog never writes to Notion. It syncs at launch, at each check-in, after each session and every 30 minutes (or
+The only thing FocusLog writes to Notion: when you check a Notion task here, it checks it there too (the to-do's
+box, or the row's checkbox), right away or at the next sync if that fails. It never unchecks, renames, adds or
+deletes anything; Settings can turn this off. Unchecking here leaves Notion checked, so the next sync checks it
+again: uncheck it in Notion as well. It syncs at launch, at each check-in, after each session and every 30 minutes (or
 "Sync"), also during a session: a task checked in Notion then counts as done in that session. Tasks checked in Notion
 get checked here; tasks checked here stay checked; open tasks removed from Notion disappear (done ones stay in Done); tasks already done in Notion aren't imported. Tasks you add in FocusLog stay local.
 

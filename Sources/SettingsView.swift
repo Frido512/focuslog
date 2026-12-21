@@ -14,7 +14,7 @@ struct SettingsView: View {
             Toggle("Pick the tasks to work on when starting a session", isOn: $store.pickAtStart)
             Divider()
 
-            Text("Notion (read-only)").font(.headline)
+            Text("Notion").font(.headline)
 
             HStack {
                 SecureField(sync.hasToken ? "Token saved; paste a new one to replace it" : "Integration token", text: $token)
@@ -35,6 +35,7 @@ struct SettingsView: View {
                 ForEach(WeekPick.allCases) { Text($0.rawValue).tag($0) }
             }
             Toggle("Show toggle titles (e.g. weeks) as headings in the task list", isOn: $store.showHeadings)
+            Toggle("Check tasks in Notion when I check them here (nothing else is written)", isOn: $sync.writeChecks)
 
             HStack {
                 Button("Sync now") { Task { await sync.sync(store) } }.disabled(sync.busy)
@@ -45,7 +46,8 @@ struct SettingsView: View {
             Text("""
                  Setup: on notion.so/profile/integrations create an internal integration and copy its secret. \
                  Then open each page or database in Notion → ••• → Connections → add the integration. \
-                 FocusLog only reads; it syncs at launch, at each check-in, after each session and every 30 minutes.
+                 To check tasks in Notion, the integration needs "Update content" (in its capabilities). \
+                 FocusLog syncs at launch, at each check-in, after each session and every 30 minutes.
                  """)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -77,7 +79,8 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text("""
-                 Build \(updater.shortBuild). A private repository needs a fine-grained GitHub token with read-only                  access to its contents (github.com → Settings → Developer settings). It is kept in the Keychain.
+                 Build \(updater.shortBuild). A private repository needs a fine-grained GitHub token with read-only \
+                 access to its contents (github.com → Settings → Developer settings). It is kept in the Keychain.
                  """)
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
