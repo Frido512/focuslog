@@ -50,6 +50,7 @@ struct ReviewView: View {
                         ForEach(r.notes) { NoteRow(n: $0) }
                     }
                     Toggle("Count review time as work", isOn: $s.countReview)
+                        .help("Turns itself off after 10 min open: you were probably away")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } label: { Text("Saved to history") }

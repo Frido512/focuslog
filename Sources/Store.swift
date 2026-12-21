@@ -39,6 +39,7 @@ struct Event: Codable {
     let text: String
     var worked: TimeInterval? = nil
     var tasks: [String]? = nil
+    var until: Date? = nil   // on "end": when work actually stopped (End can come long after a pause or check-in)
 }
 
 /// One row of an activity report (apps or websites). Never written to disk.
@@ -48,6 +49,10 @@ extension Color {
     /// Picked tasks left open after their session: a clear pink, distinct from the red of picked tasks.
     static let missed = Color(red: 0.93, green: 0.42, blue: 0.78)
 }
+
+/// A check-in or review open this long means you were probably away: its time stops counting as work
+/// (the toggle turns off; you can turn it back on).
+let awayAfter: TimeInterval = 10 * 60
 
 func fmtHM(_ s: TimeInterval) -> String { let m = Int(s) / 60; return String(format: "%d:%02d", m / 60, m % 60) }
 func fmtMS(_ s: TimeInterval) -> String { let x = Int(s); return String(format: "%d:%02d", x / 60, x % 60) }
@@ -124,6 +129,7 @@ final class Store: ObservableObject {
     private var sinceSample: TimeInterval = 0
     private var targetAlerted = false
     private var pausedAt: Date?
+    private var lastActive = Date()    // last moment of counted work; the session's end time
     private var breakAlerted = false
     private var breakTotal: TimeInterval = 0
     private var sessionNotes: [Session.Note] = []
@@ -246,7 +252,7 @@ final class Store: ObservableObject {
     func start() {
         choosing = false
         finishReview()
-        sessionStart = Date()
+        sessionStart = Date(); lastActive = Date()
         worked = 0
         target = targetOn ? TimeInterval(targetMinutes * 60) : 0
         targetAlerted = false
@@ -294,12 +300,15 @@ final class Store: ObservableObject {
     func end() {
         guard phase != .idle else { return }
         switch phase {
-        case .paused:  finishBreak()
+        case .paused:  pausedAt = nil; breakElapsed = 0; breakLength = 0   // a pause at the end isn't a break
         case .checkIn: commitCheckIn()
         default:       sampleNow()
         }
         mergeIntervalUsage()
         let now = Date()
+        if phase == .running { lastActive = now }
+        // Ended after a pause or an unanswered check-in: the session ends when work stopped, not at this click
+        let endAt = min(lastActive, now)
         // Picked tasks left open turn pink until done; picked tasks that got done lose the mark
         var updated = todos
         for i in updated.indices where chosen.contains(updated[i].id) {
@@ -307,7 +316,7 @@ final class Store: ObservableObject {
         }
         if !chosen.isEmpty { todos = updated }
         review = SessionReview(
-            start: sessionStart ?? now, end: now, worked: worked, breaks: breakTotal, target: target,
+            start: sessionStart ?? now, end: endAt, worked: worked, breaks: breakTotal, target: target,
             plannedDone: plannedDone, plannedTotal: planned.count,
             picked: !chosen.isEmpty,
             plannedItems: todos.filter { planned.contains($0.id) }.map { ($0.title, $0.done) },
@@ -315,7 +324,7 @@ final class Store: ObservableObject {
             notes: sessionNotes,
             apps: top(sessionApps), sites: top(sessionSites))
         log("end", "worked \(fmtHM(worked)), breaks \(fmtHM(breakTotal)), planned \(plannedDone)/\(planned.count) done, +\(unplannedDone) unplanned",
-            worked: worked)
+            worked: worked, until: endAt)
         phase = .idle; planned = []; chosen = []; sessionStart = nil; worked = 0; target = 0
         recentApps = []; recentSites = []; sessionApps = [:]; sessionSites = [:]
         reviewElapsed = 0; countReview = true   // ticker keeps running to time the review
@@ -336,7 +345,7 @@ final class Store: ObservableObject {
     // MARK: Internals
     /// Saves check-in part 1 (note, tasks, interval time) and deletes part 2 (apps, websites).
     private func commitCheckIn() {
-        if countAnswer { worked += answerElapsed }
+        if countAnswer { worked += answerElapsed; lastActive = Date() }   // answering counted: work ran until now
         let tasks = doneThisInterval
         let secs = worked - workedAtIntervalStart
         log("checkin", note, worked: secs, tasks: tasks)
@@ -379,7 +388,9 @@ final class Store: ObservableObject {
 
         switch phase {
         case .idle:
-            if review != nil { reviewElapsed += dt }
+            guard review != nil else { return }
+            reviewElapsed += dt
+            if reviewElapsed >= awayAfter, reviewElapsed - dt < awayAfter { countReview = false }
             return
         case .paused:
             // Break timer; tell once when it's over (resuming stays manual)
@@ -388,6 +399,7 @@ final class Store: ObservableObject {
             return
         case .checkIn:
             answerElapsed += dt
+            if answerElapsed >= awayAfter, answerElapsed - dt < awayAfter { countAnswer = false }
             checkTarget()
             return
         case .running:
@@ -396,6 +408,7 @@ final class Store: ObservableObject {
         guard let endsAt else { return }
 
         worked += dt
+        lastActive = now
         sinceSample += dt
         if sinceSample >= 5 { sampleNow() }
         checkTarget()
@@ -511,9 +524,10 @@ final class Store: ObservableObject {
     }
 
     /// Appends one JSON line per event. App/website usage is never logged.
-    private func log(_ kind: String, _ text: String = "", worked: TimeInterval? = nil, tasks: [String]? = nil) {
+    private func log(_ kind: String, _ text: String = "", worked: TimeInterval? = nil, tasks: [String]? = nil,
+                     until: Date? = nil) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        let event = Event(at: Date(), kind: kind, text: text, worked: worked, tasks: tasks)
+        let event = Event(at: Date(), kind: kind, text: text, worked: worked, tasks: tasks, until: until)
         guard var line = try? enc.encode(event) else { return }
         line.append(0x0A)
         if let h = try? FileHandle(forWritingTo: eventsURL) {

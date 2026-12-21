@@ -26,8 +26,8 @@ struct Session: Identifiable {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601   // must match Store.log()
         var out: [Session] = []
-        for line in text.split(separator: "\n") {
-            guard let e = try? dec.decode(Event.self, from: Data(line.utf8)) else { continue }
+        let events = text.split(separator: "\n").compactMap { try? dec.decode(Event.self, from: Data($0.utf8)) }
+        for (n, e) in events.enumerated() {
             switch e.kind {
             case "start":
                 out.append(Session(start: e.at, plan: e.text))
@@ -40,7 +40,7 @@ struct Session: Identifiable {
                 if let i = out.indices.last, out[i].end != nil { out[i].reviewTime += e.worked ?? 0 }
             case "end":
                 if let i = out.indices.last, out[i].end == nil {
-                    out[i].end = e.at; out[i].summary = e.text
+                    out[i].end = e.until ?? olderEnd(events, n); out[i].summary = e.text
                     out[i].worked = e.worked ?? parseWorked(e.text)
                 }
             default:
@@ -48,6 +48,18 @@ struct Session: Identifiable {
             }
         }
         return out.reversed()
+    }
+
+    /// Logs before "until" existed: End right after a long pause or unanswered check-in (End logs "resume" or
+    /// "checkin" just before "end") means work stopped when that pause or check-in began.
+    private static func olderEnd(_ events: [Event], _ n: Int) -> Date {
+        let end = events[n]
+        var k = n - 1
+        if k >= 0, ["resume", "checkin"].contains(events[k].kind), end.at.timeIntervalSince(events[k].at) < 2 { k -= 1 }
+        while k >= 0, ["break_over", "target_reached"].contains(events[k].kind) { k -= 1 }   // alerts, no activity
+        guard k >= 0, ["pause", "checkin_due"].contains(events[k].kind),
+              end.at.timeIntervalSince(events[k].at) > awayAfter else { return end.at }
+        return events[k].at
     }
 
     /// Older logs only have "worked H:MM, …" in the text.

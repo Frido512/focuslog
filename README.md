@@ -46,6 +46,10 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
   when it runs out the panel opens. Resuming stays manual; until then it counts the overtime (+mm:ss).
 
 ### Check-in and session review
+The time a check-in or review stays open counts as work unless you untick it; after 10 minutes open it unticks
+itself (you were probably away). A session never ends on a pause or a forgotten check-in: if you click End later,
+its end time is the last moment of counted work, and a pause at the very end isn't counted as a break.
+
 Both open with two parts:
 1. **Saved to history**. Check-in: time worked this interval, tasks checked in it, your note.
    Session review (after End): time span, worked time (and target), breaks, plan vs actual, open planned tasks,

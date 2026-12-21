@@ -115,6 +115,7 @@ struct ContentView: View {
                             .focused($field, equals: .note)
                             .onSubmit { s.submitCheckIn() }
                         Toggle("Count answering time as work", isOn: $s.countAnswer)
+                        .help("Turns itself off after 10 min open: you were probably away")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } label: { Text("Saved to history") }
