@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var panel: NSPanel!
     private var historyWindow: NSWindow?
+    private var statsWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var syncTimer: Timer?
     private var updateTimer: Timer?
@@ -60,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Interval over, target reached or break over → bring the panel up
         store.onAlert = { [weak self] in self?.showPanel() }
         store.onShowHistory = { [weak self] in self?.showHistory() }
+        store.onShowStats = { [weak self] in self?.showStats() }
         store.onShowSettings = { [weak self] in self?.showSettings() }
         store.onHidePanel = { [weak self] in self?.hidePanel() }
         store.onNotionCheck = { [weak self] in
@@ -150,7 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closes the panel and, unless History or Settings is open, hands the keyboard back to the previous app.
     private func hidePanel() {
         panel.orderOut(nil)
-        if historyWindow?.isVisible != true && settingsWindow?.isVisible != true { NSApp.hide(nil) }
+        let others = [historyWindow, statsWindow, settingsWindow]
+        if !others.contains(where: { $0?.isVisible == true }) { NSApp.hide(nil) }
     }
 
     /// Opens a fresh history window (re-reads the log each time) and hides the floating panel.
@@ -163,6 +166,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.isReleasedWhenClosed = false
         w.center()
         historyWindow = w
+        panel.orderOut(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens a fresh stats window (re-reads the log) and hides the floating panel.
+    private func showStats() {
+        statsWindow?.close()
+        let w = NSWindow(contentViewController: NSHostingController(rootView: StatsView(url: store.eventsURL, store: store)))
+        w.title = "FocusLog Stats"
+        w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        w.setContentSize(NSSize(width: 500, height: 680))
+        w.isReleasedWhenClosed = false
+        w.center()
+        statsWindow = w
         panel.orderOut(nil)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
@@ -192,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open FocusLog", action: #selector(menuOpen), keyEquivalent: "").target = self
         menu.addItem(withTitle: "History", action: #selector(menuHistory), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Stats", action: #selector(menuStats), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings", action: #selector(menuSettings), keyEquivalent: "").target = self
         if updater.available != nil && store.phase == .idle {
             menu.addItem(withTitle: "Install Update…", action: #selector(menuUpdate), keyEquivalent: "").target = self
@@ -205,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func menuOpen() { showPanel() }
     @objc private func menuHistory() { showHistory() }
+    @objc private func menuStats() { showStats() }
     @objc private func menuSettings() { showSettings() }
     @objc private func menuUpdate() { Task { await updater.install() } }
 }

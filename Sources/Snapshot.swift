@@ -36,6 +36,41 @@ enum Snapshot {
             print("\(name): \(count) tasks, window \(Int(window.frame.width))×\(Int(window.frame.height))")
             window.close()
         }
+        stats(prefix: prefix)
+    }
+
+    /// Renders the stats window over three weeks of made-up sessions (written to a temporary log).
+    @MainActor private static func stats(prefix: String) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslog-snapshot-stats")
+        try? FileManager.default.removeItem(at: dir)
+        let store = Store(dir: dir)
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        var lines = ""
+        let cal = Calendar.current
+        for back in stride(from: 20, through: 0, by: -1) {
+            guard let day = cal.date(byAdding: .day, value: -back, to: cal.startOfDay(for: Date())),
+                  back % 7 != 3 else { continue }   // one free day a week
+            let start = day.addingTimeInterval(9 * 3600)
+            let worked = TimeInterval(((back * 37) % 5 + 1) * 1800)
+            for e in [Event(at: start, kind: "start", text: "Sample"),
+                      Event(at: start.addingTimeInterval(worked), kind: "end", text: "worked", worked: worked)] {
+                if let d = try? enc.encode(e), let s = String(data: d, encoding: .utf8) { lines += s + "\n" }
+            }
+        }
+        try? lines.write(to: store.eventsURL, atomically: true, encoding: .utf8)
+
+        let host = NSHostingController(rootView: StatsView(url: store.eventsURL, store: store))
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 500, height: 680))
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(3))
+        let view = host.view
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(prefix)-stats.png"))
+        }
+        print("stats: window \(Int(window.frame.width))×\(Int(window.frame.height))")
+        window.close()
     }
 
     /// Two Notion-style weeks with subtasks, then local tasks.

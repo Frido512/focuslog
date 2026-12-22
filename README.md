@@ -69,6 +69,12 @@ right away; untick "Count … as work" to leave it out. Worked time otherwise co
 the period's total. Each session shows its time span, worked and break time, plan vs actual, the plan, and every
 check-in with its interval time and checked tasks. Only ended sessions count toward totals.
 
+### Stats
+"Stats" (panel or right-click menu) shows worked time like Screen Time: the week's total, the change against the
+week before and the daily average, a bar per day (hover for the exact time and sessions), the days as a table, and
+the last 8 weeks (click a bar to show that week). Arrows step through earlier weeks. A session counts on the day it
+started; a running session counts on today with the time so far.
+
 ### Notion (optional)
 1. On notion.so/profile/integrations create an internal integration and copy its secret.
 2. In Notion, open each page or database → ••• → Connections → add the integration. To let FocusLog check tasks

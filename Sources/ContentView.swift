@@ -189,6 +189,7 @@ struct ContentView: View {
     private var footer: some View {
         HStack {
             Button("History") { s.onShowHistory?() }
+            Button("Stats") { s.onShowStats?() }
             Button("Settings") { s.onShowSettings?() }
             if notion.configured {
                 Button(notion.busy ? "Syncing…" : "Sync") { Task { await notion.sync(s) } }

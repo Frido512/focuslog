@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// A past session rebuilt from events.jsonl: start → check-in notes → end.
-struct Session: Identifiable {
+struct Session: Identifiable, Sendable {
     /// A check-in: note, interval time and tasks checked in that interval (the latter two missing in older logs).
-    struct Note: Identifiable {
+    struct Note: Identifiable, Sendable {
         let id = UUID()
         let at: Date
         let text: String
@@ -48,6 +48,11 @@ struct Session: Identifiable {
             }
         }
         return out.reversed()
+    }
+
+    /// Reads the log off the main thread, after any writes still queued.
+    static func loadInBackground(from url: URL) async -> [Session] {
+        await withCheckedContinuation { c in diskQueue.async { c.resume(returning: load(from: url)) } }
     }
 
     /// Logs before "until" existed: End right after a long pause or unanswered check-in (End logs "resume" or
@@ -116,7 +121,7 @@ struct HistoryView: View {
             if tab == .done { DoneList(s: store) } else { sessionsView }
         }
         .frame(minWidth: 420, minHeight: 360)
-        .onAppear { sessions = Session.load(from: url) }
+        .task { sessions = await Session.loadInBackground(from: url) }
     }
 
     private var sessionsView: some View {
@@ -129,7 +134,7 @@ struct HistoryView: View {
                 Spacer()
                 Text("\(fmtHM(shown.compactMap(\.totalWorked).reduce(0, +))) worked")   // total for the period
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                Button("Reload") { sessions = Session.load(from: url) }
+                Button("Reload") { Task { sessions = await Session.loadInBackground(from: url) } }
             }
             .padding()
             Divider()

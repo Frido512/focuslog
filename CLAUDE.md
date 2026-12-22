@@ -12,6 +12,9 @@ This repository is public. Write everything with that in mind; the build also sc
 - Stay minimal: native Swift/SwiftUI, macOS 13+, no third-party dependencies unless clearly worth it.
 - Every push to `main` builds on GitHub Actions and replaces the `latest` release; keep that build green.
 - After any change to the panel's layout, check the CI snapshots: the build runs `FocusLog --snapshot panel`
-  (sample data in a temporary folder) and prints `panel-few.png` / `panel-many.png` base64-encoded into the
+  (sample data in a temporary folder) and prints the `panel-*.png` files (panel states and the stats window) base64-encoded into the
   "Panel snapshots" step log, plus each window's size. A ScrollView whose height comes from measuring its own
   content must never start at height 0: it then never lays out the content and stays empty.
+- Keep per-second work small: the 1-second ticker redraws the panel, so derived data (task tree, list) is rebuilt
+  only when the tasks change, file writes and log reads run on a background queue, and browser tab queries
+  (Apple events, which can take seconds) never run on the main thread.

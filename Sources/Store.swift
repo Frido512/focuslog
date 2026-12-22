@@ -60,10 +60,13 @@ func fmtHM(_ s: TimeInterval) -> String { let m = Int(s) / 60; return String(for
 func fmtMS(_ s: TimeInterval) -> String { let x = Int(s); return String(format: "%d:%02d", x / 60, x % 60) }
 func fmtMin(_ s: TimeInterval) -> String { s < 60 ? "<1m" : "\(Int(s / 60))m" }
 
+/// All file writes (todos.json, events.jsonl) and log reads run here, in order, off the main thread.
+let diskQueue = DispatchQueue(label: "FocusLog.disk", qos: .utility)
+
 @MainActor
 final class Store: ObservableObject {
     // MARK: Persistent settings
-    @Published var todos: [Todo] = [] { didSet { saveTodos() } }
+    @Published var todos: [Todo] = [] { didSet { rebuildIndex(); saveTodos() } }
     @Published var minutes = UserDefaults.standard.object(forKey: "minutes") as? Int ?? 15 {
         didSet { UserDefaults.standard.set(minutes, forKey: "minutes") }
     }
@@ -80,7 +83,7 @@ final class Store: ObservableObject {
         didSet { UserDefaults.standard.set(breakMinutes, forKey: "breakMinutes") }
     }
     @Published var showHeadings = UserDefaults.standard.object(forKey: "showHeadings") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showHeadings, forKey: "showHeadings") }
+        didSet { UserDefaults.standard.set(showHeadings, forKey: "showHeadings"); rebuildIndex() }
     }
     @Published var pickAtStart = UserDefaults.standard.object(forKey: "pickAtStart") as? Bool ?? true {
         didSet { UserDefaults.standard.set(pickAtStart, forKey: "pickAtStart") }
@@ -115,6 +118,7 @@ final class Store: ObservableObject {
 
     var onAlert: (() -> Void)?                                   // AppDelegate shows the panel
     var onShowHistory: (() -> Void)?                             // AppDelegate opens the history window
+    var onShowStats: (() -> Void)?                               // AppDelegate opens the stats window
     var onShowSettings: (() -> Void)?                            // AppDelegate opens the settings window
     var onHidePanel: (() -> Void)?                               // AppDelegate closes the panel
     var onNotionCheck: (() -> Void)?                             // AppDelegate checks the task in Notion too
@@ -147,38 +151,65 @@ final class Store: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601   // must match saveTodos()
         if let d = try? Data(contentsOf: todosURL), let t = try? dec.decode([Todo].self, from: d) { todos = t }
+        rebuildIndex()   // observers don't run inside init
     }
 
     // MARK: Derived values
+    // The tree and the list are rebuilt once per change of `todos` (not on every timer tick, which redraws the panel):
+    // with a long Notion list, walking the tree on each redraw made the app slow.
+    private var childIDs: [UUID: [UUID]] = [:]   // parent → subtasks, in list order (raw parent ids)
     /// Finished tasks: done, with every subtask done too. They leave the panel at once and are listed
     /// under History → Done; a done task with an open subtask stays in the panel so the subtask has its place.
-    var finished: Set<UUID> {
-        let open = Set(todos.filter { !$0.done }.map(\.id))
-        return Set(todos.filter { $0.done && !descendants(of: $0.id).contains(where: open.contains) }.map(\.id))
-    }
+    private(set) var finished: Set<UUID> = []
+    /// What the task list shows (see `buildEntries`).
+    private(set) var listEntries: [ListEntry] = []
+
     /// Finished tasks, most recently done first (History → Done).
     var doneList: [Todo] {
-        let f = finished
-        return todos.filter { f.contains($0.id) }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
+        todos.filter { finished.contains($0.id) }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
+    }
+
+    private func rebuildIndex() {
+        var kids: [UUID: [UUID]] = [:]
+        for t in todos { if let p = t.parentID { kids[p, default: []].append(t.id) } }
+        childIDs = kids
+        // A task is finished if it is done and all its subtasks are finished (memoized, so each task is visited once)
+        let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var memo: [UUID: Bool] = [:]
+        func allDone(_ id: UUID) -> Bool {
+            if let m = memo[id] { return m }
+            memo[id] = false   // guards against a parent loop in a damaged file
+            let v = (byID[id]?.done ?? false) && (kids[id] ?? []).allSatisfy(allDone)
+            memo[id] = v
+            return v
+        }
+        finished = Set(todos.map(\.id).filter(allDone))
+        listEntries = buildEntries(rows())
     }
 
     /// Open tasks in tree order (each parent followed by its subtasks). A subtask whose parent is gone shows top-level.
-    var rows: [TodoRow] {
-        let hidden = finished
-        let todos = self.todos.filter { !hidden.contains($0.id) }
-        let ids = Set(todos.map(\.id))
-        func parent(of t: Todo) -> UUID? { t.parentID.flatMap { ids.contains($0) ? $0 : nil } }
-        func walk(_ parentID: UUID?, _ depth: Int) -> [TodoRow] {
-            todos.filter { parent(of: $0) == parentID }
-                .flatMap { t in [TodoRow(todo: t, depth: depth)] + walk(t.id, depth + 1) }
+    private func rows() -> [TodoRow] {
+        let shown = todos.filter { !finished.contains($0.id) }
+        let ids = Set(shown.map(\.id))
+        var under: [UUID?: [Todo]] = [:]
+        for t in shown { under[t.parentID.flatMap { ids.contains($0) ? $0 : nil }, default: []].append(t) }
+        var out: [TodoRow] = []
+        var seen = Set<UUID>()
+        func walk(_ parentID: UUID?, _ depth: Int) {
+            for t in under[parentID] ?? [] where seen.insert(t.id).inserted {
+                out.append(TodoRow(todo: t, depth: depth))
+                walk(t.id, depth + 1)
+            }
         }
-        return walk(nil, 0)
+        walk(nil, 0)
+        return out
     }
-    /// What the task list shows: tasks in tree order, with a heading wherever the Notion section changes.
+
+    /// Tasks in tree order, with a heading wherever the Notion section changes.
     /// Tasks without a section after a section get an "Other" heading, so they don't look like part of it.
     /// Headings are nested like in Notion: a path "Week 8 › LEN" shows "Week 8" once and "LEN" indented below it;
     /// only the levels that change are repeated.
-    var listEntries: [ListEntry] {
+    private func buildEntries(_ rows: [TodoRow]) -> [ListEntry] {
         guard showHeadings else { return rows.map { .task($0, indent: 0) } }
         var out: [ListEntry] = []
         var shown: [String]?   // heading path currently shown; nil = nothing shown yet
@@ -208,9 +239,14 @@ final class Store: ObservableObject {
     var doneThisInterval: [String] {
         todos.filter { ($0.doneAt ?? .distantPast) >= intervalStart }.map(\.title)
     }
-    private func isLeaf(_ id: UUID) -> Bool { !todos.contains { $0.parentID == id } }
+    private func isLeaf(_ id: UUID) -> Bool { childIDs[id]?.isEmpty ?? true }
     private func descendants(of id: UUID) -> [UUID] {
-        todos.filter { $0.parentID == id }.flatMap { [$0.id] + descendants(of: $0.id) }
+        var out: [UUID] = [], stack = childIDs[id] ?? [], seen = Set<UUID>()
+        while let c = stack.popLast() {
+            guard seen.insert(c).inserted else { continue }
+            out.append(c); stack += childIDs[c] ?? []
+        }
+        return out
     }
 
     /// Worked time as shown: committed time plus the open check-in's answering time, if it counts.
@@ -243,7 +279,7 @@ final class Store: ObservableObject {
     }
 
     /// Only open tasks without subtasks can be picked (the same tasks a plan counts).
-    func canPick(_ id: UUID) -> Bool { todos.contains { $0.id == id && !$0.done } && isLeaf(id) }
+    func canPick(_ id: UUID) -> Bool { isLeaf(id) && todos.contains { $0.id == id && !$0.done } }
 
     func togglePick(_ id: UUID) {
         guard choosing, canPick(id) else { return }
@@ -530,9 +566,12 @@ final class Store: ObservableObject {
         try? p.run()
     }
 
+    /// Encodes here, writes in the background (in order), so a save never holds up the panel.
     private func saveTodos() {
         let enc = JSONEncoder(); enc.outputFormatting = .prettyPrinted; enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(todos).write(to: todosURL)
+        guard let data = try? enc.encode(todos) else { return }
+        let url = todosURL
+        diskQueue.async { try? data.write(to: url, options: .atomic) }
     }
 
     /// Appends one JSON line per event. App/website usage is never logged.
@@ -542,10 +581,13 @@ final class Store: ObservableObject {
         let event = Event(at: Date(), kind: kind, text: text, worked: worked, tasks: tasks, until: until)
         guard var line = try? enc.encode(event) else { return }
         line.append(0x0A)
-        if let h = try? FileHandle(forWritingTo: eventsURL) {
-            h.seekToEndOfFile(); h.write(line); try? h.close()
-        } else {
-            try? line.write(to: eventsURL)
+        let url = eventsURL
+        diskQueue.async {   // same queue as todos.json, so writes stay in order
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(line); try? h.close()
+            } else {
+                try? line.write(to: url)
+            }
         }
     }
 }
