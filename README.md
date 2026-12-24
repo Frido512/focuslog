@@ -32,8 +32,9 @@ Then enable "Focus mode" in the panel. It turns on at start/resume and off at pa
 - **⌃⌥T** from any app opens the panel with the new-task field focused; Enter adds the task and closes the panel.
   (Opened by clicking, the panel stays open so you can add several tasks.)
 - **Subtasks**: click "+" next to any task, type, press Enter (Esc cancels). Subtasks can have subtasks.
-  Checking a task also checks its subtasks. A finished task (done, with all its subtasks done) leaves the
-  list at once and moves to History → Done, grouped by week; unchecking it there puts it back.
+  Checking a task also checks its subtasks. A finished task (done, with all its subtasks done) moves to
+  History → Done, grouped by week; unchecking it there puts it back. Tasks finished during a session stay in the
+  list, checked, until the session ends; outside a session they move right away.
 - **Plan vs actual**: open tasks at Start are the plan (only tasks without subtasks count, since a parent is a
   container). The panel shows planned done / planned, plus unplanned extras.
 - **Picking tasks** (optional: "Pick tasks at start" in the panel or Settings): Start first turns the list into a picker. Click the tasks you want to

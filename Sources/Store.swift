@@ -127,7 +127,7 @@ final class Store: ObservableObject {
     private let sampler = UsageSampler()
     private var sessionApps: [String: TimeInterval] = [:]        // review part 2: whole session, memory only
     private var sessionSites: [String: TimeInterval] = [:]
-    private var sessionStart: Date?
+    private var sessionStart: Date? { didSet { rebuildIndex() } }   // tasks done since then stay listed
     private var intervalStart = Date()
     private var workedAtIntervalStart: TimeInterval = 0
     private var endsAt: Date?
@@ -158,9 +158,10 @@ final class Store: ObservableObject {
     // The tree and the list are rebuilt once per change of `todos` (not on every timer tick, which redraws the panel):
     // with a long Notion list, walking the tree on each redraw made the app slow.
     private var childIDs: [UUID: [UUID]] = [:]   // parent → subtasks, in list order (raw parent ids)
-    /// Finished tasks: done, with every subtask done too. They leave the panel at once and are listed
+    /// Finished tasks: done, with every subtask done too. They leave the panel (at once, or when the session they were finished in ends) and are listed
     /// under History → Done; a done task with an open subtask stays in the panel so the subtask has its place.
     private(set) var finished: Set<UUID> = []
+    private var archived: Set<UUID> = []       // finished and out of the list (finished in this session: still listed)
     /// What the task list shows (see `buildEntries`).
     private(set) var listEntries: [ListEntry] = []
 
@@ -184,12 +185,26 @@ final class Store: ObservableObject {
             return v
         }
         finished = Set(todos.map(\.id).filter(allDone))
+        // During a session, tasks finished in it stay in the list (checked) and move to Done when it ends.
+        // A parent stays too if a subtask was finished in this session, so the subtask keeps its place.
+        archived = finished
+        if let since = sessionStart {
+            var recent: [UUID: Bool] = [:]
+            func doneInSession(_ id: UUID) -> Bool {
+                if let m = recent[id] { return m }
+                recent[id] = false
+                let v = (byID[id]?.doneAt ?? .distantPast) >= since || (kids[id] ?? []).contains(where: doneInSession)
+                recent[id] = v
+                return v
+            }
+            archived = finished.filter { !doneInSession($0) }
+        }
         listEntries = buildEntries(rows())
     }
 
     /// Open tasks in tree order (each parent followed by its subtasks). A subtask whose parent is gone shows top-level.
     private func rows() -> [TodoRow] {
-        let shown = todos.filter { !finished.contains($0.id) }
+        let shown = todos.filter { !archived.contains($0.id) }
         let ids = Set(shown.map(\.id))
         var under: [UUID?: [Todo]] = [:]
         for t in shown { under[t.parentID.flatMap { ids.contains($0) ? $0 : nil }, default: []].append(t) }
